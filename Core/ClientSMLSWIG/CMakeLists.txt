@@ -29,13 +29,14 @@ if(SWIG OR SWIG_PYTHON OR SWIG_JAVA OR SWIG_JAVASCRIPT OR SWIG_TCL OR SWIG_CSHAR
         list(APPEND CMAKE_SWIG_FLAGS -DNO_SVS)
     endif()
 
-    # Common include directories for SWIG
+    # Common include directories for SWIG (build-tree Core/shared first for generated soarversion.h)
     set(SWIG_INCLUDE_DIRS
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/../ClientSML/src
         ${CMAKE_CURRENT_SOURCE_DIR}/../ConnectionSML/src
         ${CMAKE_CURRENT_SOURCE_DIR}/../ElementXML/src
         ${CMAKE_CURRENT_SOURCE_DIR}/../KernelSML/src
+        ${CMAKE_BINARY_DIR}/Core/shared
         ${CMAKE_CURRENT_SOURCE_DIR}/../shared
         ${CMAKE_CURRENT_SOURCE_DIR}/../SoarKernel/src/shared
     )
@@ -546,7 +547,7 @@ if(SWIG_TCL)
         COMMAND ${CMAKE_COMMAND} -E make_directory "${TCL_OUTPUT_DIR}"
         COMMAND ${SWIG_EXECUTABLE} ${TCL_SWIG_FLAGS}
                 -tcl
-                -pkgversion ${PROJECT_VERSION}
+                -pkgversion ${SOAR_FULL_VERSION}
                 -o "${TCL_WRAP_FILE}"
                 "${TCL_INTERFACE_FILE}"
         DEPENDS ${TCL_INTERFACE_FILE} ${TCL_COMMON_INTERFACE_FILE}
