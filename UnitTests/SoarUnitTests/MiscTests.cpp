@@ -945,6 +945,81 @@ void MiscTests::testIdentifierAttrAndEBCDefects()
                    conjDollarChunks.find("chunk*result*conjunctive-relational-dollar") != std::string::npos &&
                    conjDollarChunks.find("<> B") != std::string::npos &&
                    conjDollarChunks.find("^second B") != std::string::npos);
+
+    // Conjunctive test deletion pass-by-reference (variablize_tests_by_lookup / update_identities_in_tests_by_lookup)
+    // and SAME_TYPE_TEST (<=>) preservation across chunking, quiescence justifications, and `chunk never`
+    for (const char* mode : {"always", "never"})
+    {
+        tearDown(false);
+        setUp();
+        agent->ExecuteCommandLine("excise --all");
+        agent->ExecuteCommandLine((std::string("chunk ") + mode).c_str());
+        agent->ExecuteCommandLine(
+            "sp {init*propose (state <s> ^superstate nil -^box) --> (<s> ^operator <o> +) (<o> ^name init)}\n"
+            "sp {init*apply (state <s> ^operator.name init) --> (<s> ^box <b1>) (<b1> ^val 42)}\n"
+            "sp {op1 (state <s> ^superstate nil ^box <b1> -^picked) --> (<s> ^operator <o1> +) (<o1> ^name op1)}\n"
+            "sp {op2 (state <s> ^superstate nil ^box <b1> -^picked) --> (<s> ^operator <o2> +) (<o2> ^name op2)}\n"
+            "sp {apply*op1 (state <s> ^operator.name op1) --> (<s> ^picked op1)}\n"
+            "sp {sub*local (state <s> ^impasse tie) --> (<s> ^scratch <loc>)}\n"
+            "sp {sub*ret (state <s> ^impasse tie ^superstate <ss> ^scratch <loc>) "
+            "(<ss> ^box <b1> ^operator <o> +) (<b1> ^val <v>) (<o> ^name op1) -(<b1> ^val { <v> <=> <loc> }) --> "
+            "(<ss> ^operator <o> >)}");
+        assertTrue_msg("Failed to source <=>/ungrounded-STI tie rules", agent->GetLastCommandLineResult());
+        agent->RunSelf(5);
+        std::string s1Picked = agent->ExecuteCommandLine("print S1 -d 1");
+        assertTrue_msg(std::string("mode=") + mode + " failed to resolve tie via <=>/ungrounded-STI rule: " + s1Picked,
+                       s1Picked.find("^picked op1") != std::string::npos);
+    }
+
+    // Quiescence-reverted justification with ungrounded STI SAME_TYPE_TEST + grounded superstate SAME_TYPE_TEST under `chunk never`
+    tearDown(false);
+    setUp();
+    agent->ExecuteCommandLine("excise --all");
+    agent->ExecuteCommandLine("chunk always");
+    agent->ExecuteCommandLine(
+        "sp {elab (state <s> ^superstate nil) --> (<s> ^box <b1>) (<b1> ^val 42)}\n"
+        "sp {sub*local (state <s> ^impasse no-change ^attribute state) --> (<s> ^scratch <loc>)}\n"
+        "sp {sub*ret (state <s> ^impasse no-change ^attribute state ^quiescence t ^superstate <ss> ^scratch <loc>) "
+        "(<ss> ^box <b1>) (<b1> ^val <v>) -(<b1> ^val { <v> <=> <loc> }) --> (<ss> ^done 1)}");
+    agent->RunSelf(4);
+    std::string s1Quiescence = agent->ExecuteCommandLine("print S1 -d 1");
+    assertTrue_msg("Quiescence justification with ungrounded <=>/STI failed: " + s1Quiescence,
+                   s1Quiescence.find("^done 1") != std::string::npos);
+
+    tearDown(false);
+    setUp();
+    agent->ExecuteCommandLine("excise --all");
+    agent->ExecuteCommandLine("chunk never");
+    agent->ExecuteCommandLine(
+        "sp {init*propose (state <s> ^superstate nil -^world) --> (<s> ^operator <o> +) (<o> ^name init)}\n"
+        "sp {init*apply (state <s> ^operator.name init) --> "
+        "(<s> ^world <w> ^exclusions <ex>) (<ex> ^skip true) (<w> ^objects <objs> ^rel <r1>) "
+        "(<objs> ^object <b1> <b2>) (<b1> ^type ball ^name red) (<b2> ^type slot ^name top) "
+        "(<r1> ^argument1 <b1> ^argument2 <b2>)}\n"
+        "sp {work*propose1 (state <s> ^superstate nil ^world <w> -^won) --> (<s> ^operator <o1> +) (<o1> ^name op1)}\n"
+        "sp {work*propose2 (state <s> ^superstate nil ^world <w> -^won) --> (<s> ^operator <o2> +) (<o2> ^name op2)}\n"
+        "sp {work*apply1 (state <s> ^operator.name op1) --> (<s> ^won yes)}\n"
+        "sp {sub*setup (state <s> ^impasse tie ^superstate <ss>) (<ss> ^world <orig-w> ^exclusions <ex>) --> "
+        "(<s> ^copy-manager <cm> ^world <new-w>) (<new-w> ^duplicate-of <orig-w>) "
+        "(<cm> ^copy-job <cj> ^origin-symbols <os>) (<cj> ^origin <orig-w> ^destination <new-w> ^exclusions <ex>) "
+        "(<cm> ^copy-correspondence <cc>) (<cc> ^original <orig-w> ^destination <new-w>) (<os> ^symbol <orig-w> ^<orig-w> <cj>)}\n"
+        "sp {cm*crawl (state <s> ^copy-manager <cm>) (<cm> ^origin-symbols <os>) (<os> ^symbol <s0> ^<s0> <job>) "
+        "-(<job> ^exclusions.<a>) (<s0> ^{ <a> <> duplicate-of } { <v> <=> <s0> }) --> (<os> ^symbol <v> ^<v> <job>)}\n"
+        "sp {cm*make-dest (state <s> ^copy-manager <cm>) (<cm> ^origin-symbols <os>) (<os> ^symbol <s0>) "
+        "-{(<cm> ^copy-job.origin <s0>)} --> (<cm> ^copy-correspondence <cc>) (<cc> ^original <s0> ^destination <ns>)}\n"
+        "sp {cm*sym-sym (state <s> ^copy-manager <cm>) (<cm> ^copy-correspondence <c1> <c2> ^origin-symbols <os>) "
+        "(<c1> ^original <p> ^destination <cp>) (<c2> ^original <ch> ^destination <cc>) (<p> ^{ <a> <> duplicate-of } <ch>) "
+        "-{(<os> ^<p> <job>) (<job> ^exclusions.<a>)} --> (<cp> ^<a> <cc>)}\n"
+        "sp {cm*sym-const (state <s> ^copy-manager <cm>) (<cm> ^copy-correspondence <c1> ^origin-symbols <os>) "
+        "(<c1> ^original <p> ^destination <cp>) (<p> ^{ <a> <> duplicate-of } <ch>) -(<p> ^<a> { <ch> <=> <p> }) "
+        "-{(<os> ^<p> <job>) (<job> ^exclusions.<a>)} --> (<cp> ^<a> <ch>)}\n"
+        "sp {sub*return (state <s> ^impasse tie ^superstate <ss> ^world <nw>) (<nw> ^rel <nr> ^objects.object <nb>) "
+        "(<nr> ^argument1 <nb>) (<nb> ^name red) (<ss> ^operator <o> +) (<o> ^name op1) --> (<ss> ^operator <o> >)}");
+    assertTrue_msg("Failed to source copy-manager chunk-never rules", agent->GetLastCommandLineResult());
+    agent->RunSelf(6);
+    std::string s1Won = agent->ExecuteCommandLine("print S1 -d 1");
+    assertTrue_msg("copy-manager under `chunk never` failed to copy constants and resolve tie: " + s1Won,
+                   s1Won.find("^won yes") != std::string::npos);
 }
 
 void MiscTests::testRLUpdateAndTemplateDefects()

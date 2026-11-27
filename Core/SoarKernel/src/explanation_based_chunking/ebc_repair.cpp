@@ -473,4 +473,17 @@ void Explanation_Based_Chunker::remove_contradictory_tests_from_test(test* conju
             current_cons_ptr = &((*current_cons_ptr)->rest);
         }
     }
+
+    if ((*conjunctive_test)->data.conjunct_list && ((*conjunctive_test)->data.conjunct_list->rest == NULL))
+    {
+        test old_conjunct = *conjunctive_test;
+        *conjunctive_test = static_cast<test>(old_conjunct->data.conjunct_list->first);
+        free_cons(thisAgent, old_conjunct->data.conjunct_list);
+        old_conjunct->data.conjunct_list = NULL;
+        deallocate_test(thisAgent, old_conjunct);
+    }
+    else if ((*conjunctive_test)->data.conjunct_list)
+    {
+        (*conjunctive_test)->eq_test = find_eq_test(*conjunctive_test);
+    }
 }

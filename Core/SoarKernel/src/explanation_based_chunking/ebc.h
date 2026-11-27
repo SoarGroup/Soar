@@ -284,8 +284,8 @@ class Explanation_Based_Chunker
 
         /* Variablization methods */
         void        variablize_rl_test(test t);
-        bool        variablize_test_by_lookup(test t, bool pSkipTopLevelEqualities);
-        void        variablize_tests_by_lookup(test t, bool pSkipTopLevelEqualities);
+        bool        variablize_test_by_lookup(test t, bool pSkipTopLevelEqualities, bool pPreserveSameTypeOnUngroundedSTI = false);
+        void        variablize_tests_by_lookup(test& t, bool pSkipTopLevelEqualities, bool pPreserveSameTypeOnUngroundedSTI = false);
         void        variablize_equality_tests(test t);
         void        variablize_condition_list   (condition* top_cond, bool pInNegativeCondition = false);
 
@@ -303,9 +303,10 @@ class Explanation_Based_Chunker
         void        reinstantiate_actions(action* pActionList);
         condition*  reinstantiate_current_rule();
 
+        test        get_any_positive_id_eq_test();
         void        update_identities_in_equality_tests(test t);
-        void        update_identities_in_tests_by_lookup(test t, bool pSkipTopLevelEqualities);
-        bool        update_identities_in_test_by_lookup(test t, bool pSkipTopLevelEqualities);
+        void        update_identities_in_tests_by_lookup(test& t, bool pSkipTopLevelEqualities, bool pPreserveSameTypeOnUngroundedSTI = false);
+        bool        update_identities_in_test_by_lookup(test t, bool pSkipTopLevelEqualities, bool pPreserveSameTypeOnUngroundedSTI = false);
         void        update_identities_in_condition_list(condition* top_cond, bool pInNegativeCondition = false);
         void        update_identities_in_rhs_value(const rhs_value pRhs_val);
         action*     convert_results_into_actions();

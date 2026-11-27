@@ -1030,6 +1030,13 @@ cons* delete_test_from_conjunct(agent* thisAgent, test* t, cons* pDeleteItem)
     deallocate_test(thisAgent, static_cast<test>(pDeleteItem->first));
     free_cons(thisAgent, pDeleteItem);
 
+    if (!(*t)->data.conjunct_list)
+    {
+        deallocate_test(thisAgent, *t);
+        *t = NULL;
+        return NULL;
+    }
+
     /* If there were no more tests to process (next == null) and there is only
      * one remaining test left in cons list, then change from a conjunctive
      * test to a single test */
