@@ -54,13 +54,13 @@ namespace sml
     class ConnectionManager ;
     class Events ;
 
-    // Acquires both the per-KernelSML mutex (when pKernel != NULL) and the
-    // process-wide Soar kernel mutex protecting shared kernel singletons
-    // (Memory_Manager, Output_Manager, Soar_Instance, gSoarRand, etc.).
+    // Acquires the process-wide recursive Soar kernel mutex protecting all
+    // KernelSML execution and shared kernel singletons (Memory_Manager,
+    // Output_Manager, Soar_Instance, gSoarRand, etc.), cooperating with
+    // KernelCallbackUnlockScope across async/remote callbacks.
     class EXPORT KernelExecutionLock
     {
         private:
-            soar_thread::Mutex* m_pKernelMutex ;
             KernelExecutionLock(KernelExecutionLock const&) ;
             KernelExecutionLock& operator=(KernelExecutionLock const&) ;
 
@@ -163,11 +163,6 @@ namespace sml
             int GetInterruptCheckRate()
             {
                 return m_InterruptCheckRate;
-            }
-
-            soar_thread::Mutex* GetKernelMutex()
-            {
-                return m_pKernelMutex ;
             }
             
             /*************************************************************

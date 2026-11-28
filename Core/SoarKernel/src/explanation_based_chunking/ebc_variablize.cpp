@@ -149,14 +149,26 @@ void Explanation_Based_Chunker::variablize_equality_tests(test pTest)
 
 test Explanation_Based_Chunker::get_any_positive_id_eq_test()
 {
+    test fallback = NULL;
     for (condition* c = m_lhs; c != NIL; c = c->next)
     {
         if ((c->type == POSITIVE_CONDITION) && c->data.tests.id_test && c->data.tests.id_test->eq_test)
         {
-            return c->data.tests.id_test->eq_test;
+            test eq = c->data.tests.id_test->eq_test;
+            if (!fallback) fallback = eq;
+            if (eq->data.referent && eq->data.referent->is_variable() &&
+                eq->data.referent->var->instantiated_sym &&
+                eq->data.referent->var->instantiated_sym->is_state())
+            {
+                return eq;
+            }
+            if (eq->data.referent && eq->data.referent->is_state())
+            {
+                return eq;
+            }
         }
     }
-    return NULL;
+    return fallback;
 }
 
 bool Explanation_Based_Chunker::variablize_test_by_lookup(test t, bool pSkipTopLevelEqualities, bool pPreserveSameTypeOnUngroundedSTI)
@@ -185,7 +197,7 @@ bool Explanation_Based_Chunker::variablize_test_by_lookup(test t, bool pSkipTopL
                 t->data.referent = id_eq->data.referent;
                 thisAgent->symbolManager->symbol_add_ref(t->data.referent);
                 t->inst_identity = id_eq->inst_identity;
-                t->chunk_inst_identity = id_eq->chunk_inst_identity;
+                t->chunk_inst_identity = LITERAL_VALUE;
                 clear_test_identity(thisAgent, t);
                 return true;
             }
@@ -216,7 +228,8 @@ void Explanation_Based_Chunker::variablize_tests_by_lookup(test& t, bool pSkipTo
             {
                 if (tt->data.referent->is_sti())
                 {
-                    if (!variablize_test_by_lookup(tt, pSkipTopLevelEqualities, pPreserveSameTypeOnUngroundedSTI))
+                    if (!variablize_test_by_lookup(tt, pSkipTopLevelEqualities, pPreserveSameTypeOnUngroundedSTI) &&
+                        (tt->type != EQUALITY_TEST))
                     {
                         c = delete_test_from_conjunct(thisAgent, &t, c);
                         continue;

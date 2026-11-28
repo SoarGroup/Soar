@@ -143,19 +143,18 @@ bool Explanation_Based_Chunker::update_identities_in_test_by_lookup(test t, bool
     }
 
     /* For SAME_TYPE_TEST (<=>) against an ungrounded substate STI in negated/NCC conditions,
-     * preserve identifier-type semantics by rebinding to a grounded positive condition's ID symbol. */
-    if (pPreserveSameTypeOnUngroundedSTI && (t->type == SAME_TYPE_TEST))
+     * preserve identifier-type semantics by rebinding directly to the grounded superstate STI. */
+    Symbol* groundedGoal = (m_inst && m_inst->match_goal && m_inst->match_goal->id->higher_goal)
+                           ? m_inst->match_goal->id->higher_goal
+                           : thisAgent->top_state;
+    if (pPreserveSameTypeOnUngroundedSTI && (t->type == SAME_TYPE_TEST) && groundedGoal)
     {
-        test id_eq = get_any_positive_id_eq_test();
-        if (id_eq)
-        {
-            thisAgent->symbolManager->symbol_remove_ref(&t->data.referent);
-            t->data.referent = id_eq->data.referent;
-            thisAgent->symbolManager->symbol_add_ref(t->data.referent);
-            t->inst_identity = id_eq->inst_identity;
-            t->chunk_inst_identity = id_eq->chunk_inst_identity;
-            return true;
-        }
+        thisAgent->symbolManager->symbol_remove_ref(&t->data.referent);
+        t->data.referent = groundedGoal;
+        thisAgent->symbolManager->symbol_add_ref(t->data.referent);
+        t->inst_identity = LITERAL_VALUE;
+        t->chunk_inst_identity = LITERAL_VALUE;
+        return true;
     }
 
     return false;
@@ -179,7 +178,8 @@ void Explanation_Based_Chunker::update_identities_in_tests_by_lookup(test& t, bo
             {
                 if (tt->data.referent->is_sti())
                 {
-                    if (!update_identities_in_test_by_lookup(tt, pSkipTopLevelEqualities, pPreserveSameTypeOnUngroundedSTI))
+                    if (!update_identities_in_test_by_lookup(tt, pSkipTopLevelEqualities, pPreserveSameTypeOnUngroundedSTI) &&
+                        (tt->type != EQUALITY_TEST))
                     {
                         c = delete_test_from_conjunct(thisAgent, &t, c);
                         continue;

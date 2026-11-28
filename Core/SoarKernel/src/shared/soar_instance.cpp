@@ -6,6 +6,7 @@
 #include "sml_Client.h"
 #include "sml_AgentSML.h"
 
+#include <algorithm>
 #include <iostream>
 
 Soar_Instance& Soar_Instance::Get_Soar_Instance()
@@ -21,21 +22,43 @@ Soar_Instance::Soar_Instance()
     m_CLI = NULL;
     m_launched_by_unit_test = false;
     m_tcl_enabled = false;
+    m_activeKernels = new std::vector<sml::Kernel*>();
     m_loadedLibraries = new std::unordered_map<std::string, Soar_Loaded_Library* >();
     m_agent_table = new std::unordered_map< std::string, sml::AgentSML* >();
 }
 
 void Soar_Instance::init_Soar_Instance(sml::Kernel* pKernel)
 {
+    if (pKernel)
+    {
+        m_activeKernels->erase(std::remove(m_activeKernels->begin(), m_activeKernels->end(), pKernel), m_activeKernels->end());
+        m_activeKernels->push_back(pKernel);
+    }
     m_Kernel = pKernel;
 
     /* -- Sets up the Output Manager -- */
     m_Output_Manager = &Output_Manager::Get_OM();
 }
 
+void Soar_Instance::Unregister_Kernel(sml::Kernel* pKernel)
+{
+    if (!pKernel)
+    {
+        return;
+    }
+    m_activeKernels->erase(std::remove(m_activeKernels->begin(), m_activeKernels->end(), pKernel), m_activeKernels->end());
+    if (m_Kernel == pKernel)
+    {
+        m_Kernel = m_activeKernels->empty() ? NULL : m_activeKernels->back();
+    }
+}
+
 Soar_Instance::~Soar_Instance()
 {
     m_Kernel = NULL;
+
+    m_activeKernels->clear();
+    delete m_activeKernels;
 
     m_agent_table->clear();
     delete m_agent_table;

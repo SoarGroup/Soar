@@ -1477,7 +1477,8 @@ void add_wme_to_rete(agent* thisAgent, wme* w)
     w->epmem_id = EPMEM_NODEID_BAD;
     w->epmem_valid = NIL;
     {
-        if (thisAgent->EpMem->epmem_db->get_status() == soar_module::connected)
+        // HACK (9.6.6a2): Skip identifier-valued attributes (#30) in EpMem until hyperedge support lands.
+        if ((thisAgent->EpMem->epmem_db->get_status() == soar_module::connected) && !w->attr->is_sti())
         {
             // if identifier-valued and short-term, known value
             if ((w->value->symbol_type == IDENTIFIER_SYMBOL_TYPE) &&
@@ -1504,6 +1505,12 @@ void add_wme_to_rete(agent* thisAgent, wme* w)
 
 inline void _epmem_remove_wme(agent* thisAgent, wme* w)
 {
+    // HACK (9.6.6a2): Identifier-valued attributes (#30) are excluded from EpMem until hyperedge support lands.
+    if (w->attr->is_sti())
+    {
+        return;
+    }
+
     bool was_encoded = false;
 
     if (w->value->symbol_type == IDENTIFIER_SYMBOL_TYPE)

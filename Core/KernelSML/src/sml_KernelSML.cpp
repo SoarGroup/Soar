@@ -47,13 +47,8 @@ static soar_thread::Mutex* GetGlobalKernelMutex()
 
 static thread_local int s_GlobalKernelLockDepth = 0 ;
 
-KernelExecutionLock::KernelExecutionLock(KernelSML* pKernel)
-    : m_pKernelMutex(pKernel ? pKernel->GetKernelMutex() : NULL)
+KernelExecutionLock::KernelExecutionLock(KernelSML* /*pKernel*/)
 {
-    if (m_pKernelMutex)
-    {
-        m_pKernelMutex->Lock() ;
-    }
     GetGlobalKernelMutex()->Lock() ;
     ++s_GlobalKernelLockDepth ;
 }
@@ -63,10 +58,6 @@ KernelExecutionLock::~KernelExecutionLock()
     assert(s_GlobalKernelLockDepth > 0) ;
     --s_GlobalKernelLockDepth ;
     GetGlobalKernelMutex()->Unlock() ;
-    if (m_pKernelMutex)
-    {
-        m_pKernelMutex->Unlock() ;
-    }
 }
 
 KernelCallbackUnlockScope::KernelCallbackUnlockScope(Connection* pConnection)

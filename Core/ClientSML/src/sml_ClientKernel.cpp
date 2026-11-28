@@ -242,10 +242,7 @@ Kernel::~Kernel(void)
 
     {
         KernelExecutionLock lock(NULL) ;
-        if (Soar_Instance::Get_Soar_Instance().Get_Kernel() == this)
-        {
-            Soar_Instance::Get_Soar_Instance().Set_Kernel(NULL) ;
-        }
+        Soar_Instance::Get_Soar_Instance().Unregister_Kernel(this) ;
     }
 
     delete m_pEventThread ;

@@ -22,6 +22,8 @@
 // Forward declare so clients can use this
 struct ElementXML_InterfaceStruct;
 typedef ElementXML_InterfaceStruct* ElementXML_Handle ;
+#include <atomic>
+
 class Soar_Instance;
 
 namespace sock
@@ -173,9 +175,9 @@ namespace sml
             } ;
 
         protected:
-            long long       m_TimeTagCounter ;  // Used to generate time tags (we do them in the kernel not the agent, so ids are unique for all agents)
-            long long       m_IdCounter ;       // Used to generate unique id names
-            int         m_CallbackIDCounter ;   // Used to generate unique callback IDs
+            std::atomic<long long> m_TimeTagCounter ;  // Used to generate time tags (we do them in the kernel not the agent, so ids are unique for all agents)
+            std::atomic<long long> m_IdCounter ;       // Used to generate unique id names
+            std::atomic<int>       m_CallbackIDCounter ;   // Used to generate unique callback IDs
 
             // The mapping from event number to a list of handlers to call when that event fires
             typedef sml::ListMap<smlSystemEventId, SystemEventHandlerPlusData>          SystemEventMap ;

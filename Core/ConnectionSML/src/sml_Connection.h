@@ -27,6 +27,7 @@
 #define NUL 0
 #endif
 
+#include <atomic>
 #include <string>
 #include <list>
 #include <map>
@@ -150,7 +151,7 @@ namespace sml
             void*           m_pUserData ;
             
             // The ID to use for the next message we send
-            int             m_MessageID ;
+            std::atomic<int> m_MessageID ;
             
             // The error status of the last function called.
             ErrorCode       m_ErrorCode ;

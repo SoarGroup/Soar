@@ -1209,7 +1209,8 @@ Identifier* WorkingMemory::CreateSharedIdWME(Identifier* parent, char const* pAt
         WMElement* wme = 0;
         for (int i = 0; (wme = parent->FindByAttribute(pAttributeSafe, i)) != 0; ++i)
         {
-            if (wme == pSharedValue)
+            if (wme == pSharedValue ||
+                (wme->IsIdentifier() && wme->ConvertToIdentifier()->GetSymbol() == pSharedValue->GetSymbol()))
             {
                 return 0;
             }

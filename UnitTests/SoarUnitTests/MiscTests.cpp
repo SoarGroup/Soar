@@ -854,12 +854,19 @@ void MiscTests::testRHSMathAndSymbolDefects()
 
 void MiscTests::testIdentifierAttrAndEBCDefects()
 {
-    // #30: Identifier used only as an attribute is kept while linked and GC'd when unlinked
+    // #30: Identifier used only as an attribute is kept while linked and GC'd when unlinked,
+    //      and multiple identifier-valued attributes sharing a value do not crash EpMem or SMem (HACK 1A)
     agent->ExecuteCommandLine("excise --all");
+    agent->ExecuteCommandLine("smem --enable");
+    agent->ExecuteCommandLine("epmem --set learning on");
+    agent->ExecuteCommandLine("epmem --set trigger dc");
     agent->ExecuteCommandLine("sp {propose-make (state <s> ^superstate nil -^step) --> (<s> ^operator <o> +) (<o> ^name make)}");
-    agent->ExecuteCommandLine("sp {apply-make (state <s> ^operator.name make) --> (<s> ^<x> yes ^step 1) (<x> ^tag alive)}");
-    agent->ExecuteCommandLine("sp {read-attr-id (state <s> ^<x> yes) (<x> ^tag alive) --> (<s> ^saw-attr-id yes)}");
-    agent->RunSelf(2);
+    agent->ExecuteCommandLine("sp {apply-make (state <s> ^operator.name make ^smem.command <sc>) --> "
+                              "(<s> ^<x> <shared> ^<y> <shared> ^<z> yes ^<w> yes ^holder <box> ^step 1) "
+                              "(<box> ^<x> <shared> ^<y> <shared> ^kind job) "
+                              "(<x> ^tag alive) (<y> ^tag alive2) (<shared> ^kind job) (<sc> ^store <box>)}");
+    agent->ExecuteCommandLine("sp {read-attr-id (state <s> ^<x> <shared>) (<x> ^tag alive) --> (<s> ^saw-attr-id yes)}");
+    agent->RunSelf(3);
     std::string wm = agent->ExecuteCommandLine("print S1 -d 2");
     assertTrue_msg("#30 identifier attribute not reachable: " + wm, wm.find("^saw-attr-id yes") != std::string::npos);
 
@@ -986,40 +993,72 @@ void MiscTests::testIdentifierAttrAndEBCDefects()
     assertTrue_msg("Quiescence justification with ungrounded <=>/STI failed: " + s1Quiescence,
                    s1Quiescence.find("^done 1") != std::string::npos);
 
-    tearDown(false);
-    setUp();
-    agent->ExecuteCommandLine("excise --all");
-    agent->ExecuteCommandLine("chunk never");
-    agent->ExecuteCommandLine(
-        "sp {init*propose (state <s> ^superstate nil -^world) --> (<s> ^operator <o> +) (<o> ^name init)}\n"
-        "sp {init*apply (state <s> ^operator.name init) --> "
-        "(<s> ^world <w> ^exclusions <ex>) (<ex> ^skip true) (<w> ^objects <objs> ^rel <r1>) "
-        "(<objs> ^object <b1> <b2>) (<b1> ^type ball ^name red) (<b2> ^type slot ^name top) "
-        "(<r1> ^argument1 <b1> ^argument2 <b2>)}\n"
-        "sp {work*propose1 (state <s> ^superstate nil ^world <w> -^won) --> (<s> ^operator <o1> +) (<o1> ^name op1)}\n"
-        "sp {work*propose2 (state <s> ^superstate nil ^world <w> -^won) --> (<s> ^operator <o2> +) (<o2> ^name op2)}\n"
-        "sp {work*apply1 (state <s> ^operator.name op1) --> (<s> ^won yes)}\n"
-        "sp {sub*setup (state <s> ^impasse tie ^superstate <ss>) (<ss> ^world <orig-w> ^exclusions <ex>) --> "
-        "(<s> ^copy-manager <cm> ^world <new-w>) (<new-w> ^duplicate-of <orig-w>) "
-        "(<cm> ^copy-job <cj> ^origin-symbols <os>) (<cj> ^origin <orig-w> ^destination <new-w> ^exclusions <ex>) "
-        "(<cm> ^copy-correspondence <cc>) (<cc> ^original <orig-w> ^destination <new-w>) (<os> ^symbol <orig-w> ^<orig-w> <cj>)}\n"
-        "sp {cm*crawl (state <s> ^copy-manager <cm>) (<cm> ^origin-symbols <os>) (<os> ^symbol <s0> ^<s0> <job>) "
-        "-(<job> ^exclusions.<a>) (<s0> ^{ <a> <> duplicate-of } { <v> <=> <s0> }) --> (<os> ^symbol <v> ^<v> <job>)}\n"
-        "sp {cm*make-dest (state <s> ^copy-manager <cm>) (<cm> ^origin-symbols <os>) (<os> ^symbol <s0>) "
-        "-{(<cm> ^copy-job.origin <s0>)} --> (<cm> ^copy-correspondence <cc>) (<cc> ^original <s0> ^destination <ns>)}\n"
-        "sp {cm*sym-sym (state <s> ^copy-manager <cm>) (<cm> ^copy-correspondence <c1> <c2> ^origin-symbols <os>) "
-        "(<c1> ^original <p> ^destination <cp>) (<c2> ^original <ch> ^destination <cc>) (<p> ^{ <a> <> duplicate-of } <ch>) "
-        "-{(<os> ^<p> <job>) (<job> ^exclusions.<a>)} --> (<cp> ^<a> <cc>)}\n"
-        "sp {cm*sym-const (state <s> ^copy-manager <cm>) (<cm> ^copy-correspondence <c1> ^origin-symbols <os>) "
-        "(<c1> ^original <p> ^destination <cp>) (<p> ^{ <a> <> duplicate-of } <ch>) -(<p> ^<a> { <ch> <=> <p> }) "
-        "-{(<os> ^<p> <job>) (<job> ^exclusions.<a>)} --> (<cp> ^<a> <ch>)}\n"
-        "sp {sub*return (state <s> ^impasse tie ^superstate <ss> ^world <nw>) (<nw> ^rel <nr> ^objects.object <nb>) "
-        "(<nr> ^argument1 <nb>) (<nb> ^name red) (<ss> ^operator <o> +) (<o> ^name op1) --> (<ss> ^operator <o> >)}");
-    assertTrue_msg("Failed to source copy-manager chunk-never rules", agent->GetLastCommandLineResult());
-    agent->RunSelf(6);
-    std::string s1Won = agent->ExecuteCommandLine("print S1 -d 1");
-    assertTrue_msg("copy-manager under `chunk never` failed to copy constants and resolve tie: " + s1Won,
-                   s1Won.find("^won yes") != std::string::npos);
+    for (const char* cmMode : {"never", "always"})
+    {
+        tearDown(false);
+        setUp();
+        agent->ExecuteCommandLine("excise --all");
+        agent->ExecuteCommandLine((std::string("chunk ") + cmMode).c_str());
+        agent->ExecuteCommandLine("epmem --set learning on");
+        agent->ExecuteCommandLine("epmem --set trigger dc");
+        agent->ExecuteCommandLine("smem --enable");
+        agent->ExecuteCommandLine(
+            "sp {init*propose (state <s> ^superstate nil -^world) --> (<s> ^operator <o> +) (<o> ^name init)}\n"
+            "sp {init*apply (state <s> ^operator.name init) --> "
+            "(<s> ^world <w> ^exclusions <ex>) (<ex> ^skip true) (<w> ^objects <objs> ^rel <r1>) "
+            "(<objs> ^object <b1> <b2>) (<b1> ^type ball ^name red) (<b2> ^type slot ^name top) "
+            "(<r1> ^argument1 <b1> ^argument2 <b2>)}\n"
+            "sp {work*propose1 (state <s> ^superstate nil ^world <w> -^won) --> (<s> ^operator <o1> +) (<o1> ^name op1)}\n"
+            "sp {work*propose2 (state <s> ^superstate nil ^world <w> -^won) --> (<s> ^operator <o2> +) (<o2> ^name op2)}\n"
+            "sp {work*apply1 (state <s> ^operator.name op1) --> (<s> ^won yes)}\n"
+            "sp {sub*setup (state <s> ^impasse tie ^superstate <ss>) (<ss> ^world <orig-w> ^exclusions <ex>) --> "
+            "(<s> ^copy-manager <cm> ^world <new-w>) (<new-w> ^duplicate-of <orig-w>) "
+            "(<cm> ^copy-job <cj> ^origin-symbols <os>) (<cj> ^origin <orig-w> ^destination <new-w> ^exclusions <ex>) "
+            "(<cm> ^copy-correspondence <cc>) (<cc> ^original <orig-w> ^destination <new-w>) (<os> ^symbol <orig-w> ^<orig-w> <cj>)}\n"
+            "sp {cm*crawl (state <s> ^copy-manager <cm>) (<cm> ^origin-symbols <os>) (<os> ^symbol <s0> ^<s0> <job>) "
+            "-(<job> ^exclusions.<a>) (<s0> ^{ <a> <> duplicate-of } { <v> <=> <s0> }) --> (<os> ^symbol <v> ^<v> <job>)}\n"
+            "sp {cm*make-dest (state <s> ^copy-manager <cm>) (<cm> ^origin-symbols <os>) (<os> ^symbol <s0>) "
+            "-{(<cm> ^copy-job.origin <s0>)} --> (<cm> ^copy-correspondence <cc>) (<cc> ^original <s0> ^destination <ns>)}\n"
+            "sp {cm*sym-sym (state <s> ^copy-manager <cm>) (<cm> ^origin-symbols <os> ^copy-correspondence <c1> <c2>) "
+            "(<c1> ^original <p> ^destination <cp>) (<c2> ^original <ch> ^destination <cc>) (<p> ^{ <a> <> duplicate-of } <ch>) "
+            "-{(<os> ^<p> <job>) (<job> ^exclusions.<a>)} --> (<cp> ^<a> <cc>)}\n"
+            "sp {cm*sym-const (state <s> ^copy-manager <cm>) (<cm> ^copy-correspondence <c1> ^origin-symbols <os>) "
+            "(<c1> ^original <p> ^destination <cp>) (<p> ^{ <a> <> duplicate-of } <ch>) -(<p> ^<a> { <ch> <=> <p> }) "
+            "-{(<os> ^<p> <job>) (<job> ^exclusions.<a>)} --> (<cp> ^<a> <ch>)}\n"
+            "sp {sub*return (state <s> ^impasse tie ^superstate <ss> ^world <nw>) (<nw> ^rel <nr> ^objects.object <nb>) "
+            "(<nr> ^argument1 <nb>) (<nb> ^name red) (<ss> ^operator <o> +) (<o> ^name op1) --> (<ss> ^operator <o> >)}");
+        assertTrue_msg("Failed to source copy-manager rules", agent->GetLastCommandLineResult());
+        agent->RunSelf(6);
+        std::string s1Won = agent->ExecuteCommandLine("print S1 -d 1");
+        assertTrue_msg(std::string("copy-manager under chunk ") + cmMode + " + EpMem ON failed: " + s1Won,
+                       s1Won.find("^won yes") != std::string::npos);
+    }
+
+    // Multi-level bottom-up chunking (S3 -> S2 -> S1) + NCC conjunctive test with ungrounded STIs
+    // + variable-less negated relational/conjunctive tests and reorderer saved-test interaction
+    for (const char* mode : {"always", "never"})
+    {
+        tearDown(false);
+        setUp();
+        agent->ExecuteCommandLine("excise --all");
+        agent->ExecuteCommandLine((std::string("chunk ") + mode).c_str());
+        agent->ExecuteCommandLine(
+            "sp {s1*elab (state <s> ^superstate nil) --> (<s> ^box <b1> ^a 2 ^b 1) (<b1> ^val 7)}\n"
+            "sp {s2*elab (state <s> ^impasse no-change ^attribute state ^superstate <s1>) (<s1> ^superstate nil) --> (<s> ^mid <m>)}\n"
+            "sp {s3*elab (state <s> ^impasse no-change ^attribute state ^superstate <s2>) (<s2> ^mid <m> ^superstate <s1>) (<s1> ^superstate nil) --> "
+            "(<s> ^loc1 <l1> ^loc2 <l2>)}\n"
+            "sp {s3*ret (state <s> ^impasse no-change ^attribute state ^superstate <s2> ^loc1 <l1> ^loc2 <l2>) "
+            "(<s2> ^mid <m> ^superstate <s1>) (<s1> ^box <b1> ^a { <> <x> <y> } ^b <x>) "
+            "(<b1> ^val <v> -^val > 10 -^val { > 10 < 20 } -^empty { <> <l1> <> <l2> }) "
+            "-{(<s1> ^box <bx>) (<bx> ^val { <> <l1> <l2> })} "
+            "-(<b1> ^val { <v> <=> <l1> }) --> (<s2> ^sub-ok yes)}\n"
+            "sp {s2*ret (state <s> ^superstate <s1> ^sub-ok yes) (<s1> ^superstate nil) --> (<s1> ^all-ok yes)}");
+        assertTrue_msg("Failed to source multi-level NCC ungrounded-STI rules", agent->GetLastCommandLineResult());
+        agent->RunSelf(6);
+        std::string s1AllOk = agent->ExecuteCommandLine("print S1 -d 1");
+        assertTrue_msg(std::string("mode=") + mode + " failed multi-level NCC ungrounded-STI chunk/justification: " + s1AllOk,
+                       s1AllOk.find("^all-ok yes") != std::string::npos);
+    }
 }
 
 void MiscTests::testRLUpdateAndTemplateDefects()
@@ -1229,7 +1268,11 @@ void MiscTests::testSanitizerAndPushArchitecture()
                               "^south-id (select-point-closest-to-vector 0 0 180 <pts>))}");
     agent->ExecuteCommandLine("sp {bad-pt-fails-loudly (state <s> ^badpts <bad>) --> "
                               "(<s> ^bad-id (select-point-closest-to-vector 0 0 90 <bad>))}");
+    // Also exercise simplify_test default branch (`(state ^superstate nil)`) dummy-variable refcounting
+    agent->ExecuteCommandLine("sp {no-state-var (state ^superstate nil) --> (write |dummy-ok|)}");
+    assertTrue_msg("Failed to source no-state-var rule", agent->GetLastCommandLineResult());
     agent->RunSelf(2);
+    agent->ExecuteCommandLine("excise no-state-var");
     std::string s1_pts = agent->ExecuteCommandLine("print S1 -d 1");
     assertTrue_msg("Conjunctive test without eq or numeric point id failed: " + s1_pts,
                    s1_pts.find("^east-id |202|") != std::string::npos &&
@@ -1303,14 +1346,120 @@ void MiscTests::testSanitizerAndPushArchitecture()
     std::string echoRemote = remoteAgent->ExecuteCommandLine("print S1 -d 1");
     assertTrue_msg("Remote debugger-style print S1 failed: " + echoRemote, echoRemote.find("S1") != std::string::npos);
 
+    // 16-agent (> old kMaxListSize=10) async SML stress with EpMem ON, concurrent client threads,
+    // and DirectAddWME inside smlEVENT_BEFORE_INPUT_PHASE callback (verifying no m_pKernelMutex callback deadlock)
+    std::vector<sml::Agent*> manyAgents;
+    for (int i = 0; i < 16; ++i)
+    {
+        sml::Agent* ma = asyncKernel->CreateAgent(("epmem-many-" + std::to_string(i)).c_str());
+        assertTrue_msg("Failed to create multi-agent " + std::to_string(i), ma != nullptr);
+        ma->ExecuteCommandLine("epmem --set learning on");
+        ma->ExecuteCommandLine("sp {step*p (state <s> ^superstate nil) --> (<s> ^operator <o> + =) (<o> ^name tick)}");
+        ma->ExecuteCommandLine("sp {step*a (state <s> ^operator.name tick -^c) --> (<s> ^c 1)}");
+        ma->ExecuteCommandLine("sp {step*b (state <s> ^operator.name tick ^c <c>) --> (<s> ^c <c> - (+ <c> 1))}");
+        manyAgents.push_back(ma);
+    }
+    int inputCbCount = 0;
+    std::string nestedPrint;
+    std::string nestedCmdOut;
+    int nestedPrintCb = manyAgents[0]->RegisterForPrintEvent(
+        sml::smlEVENT_PRINT,
+        [](sml::smlPrintEventId, void* pUserData, sml::Agent*, char const* pMsg)
+        {
+            if (pMsg) static_cast<std::string*>(pUserData)->append(pMsg);
+        },
+        &nestedPrint,
+        false);
+    auto cbPair = std::make_pair(&inputCbCount, &nestedCmdOut);
+    int runCbId = manyAgents[0]->RegisterForRunEvent(
+        sml::smlEVENT_BEFORE_INPUT_PHASE,
+        [](sml::smlRunEventId, void* pUserData, sml::Agent* pA, sml::smlPhase)
+        {
+            auto* pairPtr = static_cast<std::pair<int*, std::string*>*>(pUserData);
+            ++(*(pairPtr->first));
+            if (pA && *(pairPtr->first) <= 3)
+            {
+                pA->GetInputLink()->CreateIntWME("tick-cb", *(pairPtr->first));
+                pA->Commit();
+                // Also invoke nested ExecuteCommandLine (which triggers nested print callback) inside async callback
+                *(pairPtr->second) += pA->ExecuteCommandLine("echo nested-cb-ok");
+            }
+        },
+        &cbPair);
+    // Also verify cross-parent CreateSharedIdWME deduplication (Bug 1060 symbol check) with EpMem ON
+    sml::Identifier* holderA = manyAgents[1]->GetInputLink()->CreateIdWME("holder-a");
+    sml::Identifier* holderB = manyAgents[1]->GetInputLink()->CreateIdWME("holder-b");
+    sml::Identifier* sharedTarget = holderA->CreateIdWME("entity");
+    sml::Identifier* shared1 = holderB->CreateSharedIdWME("peer", sharedTarget);
+    sml::Identifier* shared2 = holderB->CreateSharedIdWME("peer", sharedTarget);
+    assertTrue_msg("First cross-parent CreateSharedIdWME failed", shared1 != nullptr);
+    assertTrue_msg("Duplicate cross-parent CreateSharedIdWME bypassed set check", shared2 == nullptr);
+    manyAgents[1]->Commit();
+
+    // Concurrent second CreateKernelInNewThread contending on GetGlobalKernelMutex() with callbacks
+    sml::Kernel* asyncKernel2 = sml::Kernel::CreateKernelInNewThread(12346);
+    assertTrue_msg("Failed to create asyncKernel2", asyncKernel2 != nullptr);
+    sml::Agent* asyncAgent2 = asyncKernel2->CreateAgent("async-agent-2");
+    asyncAgent2->ExecuteCommandLine("epmem --set learning on");
+    asyncAgent2->ExecuteCommandLine("sp {k2*p (state <s> ^superstate nil) --> (<s> ^operator <o> + =) (<o> ^name tick)}");
+    asyncAgent2->ExecuteCommandLine("sp {k2*a (state <s> ^operator.name tick -^c) --> (<s> ^c 1)}");
+    asyncAgent2->ExecuteCommandLine("sp {k2*b (state <s> ^operator.name tick ^c <c>) --> (<s> ^c <c> - (+ <c> 1))}");
+    int k2CbCount = 0;
+    int k2CbId = asyncAgent2->RegisterForRunEvent(
+        sml::smlEVENT_BEFORE_INPUT_PHASE,
+        [](sml::smlRunEventId, void* pUserData, sml::Agent* pA, sml::smlPhase)
+        {
+            int* cnt = static_cast<int*>(pUserData);
+            ++(*cnt);
+            if (pA && *cnt <= 3)
+            {
+                pA->GetInputLink()->CreateIntWME("k2-cb", *cnt);
+                pA->Commit();
+            }
+        },
+        &k2CbCount);
+
+    std::thread k2Runner([&]() { asyncKernel2->RunAllAgents(3); });
+    asyncKernel->RunAllAgents(3);
+    k2Runner.join();
+
+    asyncAgent2->UnregisterForRunEvent(k2CbId);
+    asyncKernel2->Shutdown();
+    delete asyncKernel2;
+
+    manyAgents[0]->UnregisterForRunEvent(runCbId);
+    manyAgents[0]->UnregisterForPrintEvent(nestedPrintCb);
+    assertTrue_msg("Async callback with DirectAddWME + nested ExecuteCommandLine did not fire: got " +
+                   std::to_string(inputCbCount) + " k2=" + std::to_string(k2CbCount) + " cmd=" + nestedCmdOut + " print=" + nestedPrint,
+                   inputCbCount >= 2 && k2CbCount >= 2 &&
+                   nestedCmdOut.find("nested-cb-ok") != std::string::npos &&
+                   nestedPrint.find("O1") != std::string::npos);
+
+    std::vector<std::thread> workers;
+    std::atomic<int> okCount{0};
+    for (int i = 0; i < 16; ++i)
+    {
+        workers.emplace_back([&, i]()
+        {
+            std::string res = manyAgents[i]->ExecuteCommandLine("epmem --stats");
+            if (res.find("Time") != std::string::npos)
+            {
+                okCount.fetch_add(1);
+            }
+        });
+    }
+    for (auto& th : workers) th.join();
+    assertTrue_msg("16-thread concurrent async SML commands dropped ack responses: got " + std::to_string(okCount.load()),
+                   okCount.load() == 16);
+
     remoteClient->Shutdown();
     delete remoteClient;
-    assertTrue_msg("Deleting remoteClient cleared Soar_Instance::Get_Kernel()",
+    assertTrue_msg("Deleting remoteClient or earlier asyncKernel2 did not preserve asyncKernel on Soar_Instance",
                    Soar_Instance::Get_Soar_Instance().Get_Kernel() == asyncKernel);
     asyncKernel->Shutdown();
     delete asyncKernel;
-    assertTrue_msg("Deleting owning local Kernel left dangling Soar_Instance::Get_Kernel()",
-                   Soar_Instance::Get_Soar_Instance().Get_Kernel() == nullptr);
+    assertTrue_msg("Deleting asyncKernel did not restore prior active local Kernel on Soar_Instance",
+                   Soar_Instance::Get_Soar_Instance().Get_Kernel() == kernel);
 
     // Part III: Loud clog failure across agents, agent log ownership on DestroyAgent, and invalid path check
     remove("clog-owner-1.txt");

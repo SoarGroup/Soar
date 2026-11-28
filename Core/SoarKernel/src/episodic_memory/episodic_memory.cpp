@@ -1252,21 +1252,34 @@ epmem_wme_list* epmem_get_augs_of_id(Symbol* id, tc_number tc)
     {
         id->tc_num = tc;
 
+        // HACK (9.6.6a2): Skip identifier-valued attributes (#30) until EpMem/SMem
+        // support hyperedges; EpMem schema currently assumes constant attribute_s_id.
         // impasse wmes
         for (w = id->id->impasse_wmes; w != NIL; w = w->next)
         {
-            return_val->push_back(w);
+            if (!w->attr->is_sti())
+            {
+                return_val->push_back(w);
+            }
         }
 
         // input wmes
         for (w = id->id->input_wmes; w != NIL; w = w->next)
         {
-            return_val->push_back(w);
+            if (!w->attr->is_sti())
+            {
+                return_val->push_back(w);
+            }
         }
 
         // regular wmes
         for (s = id->id->slots; s != NIL; s = s->next)
         {
+            if (s->attr->is_sti())
+            {
+                continue;
+            }
+
             for (w = s->wmes; w != NIL; w = w->next)
             {
                 return_val->push_back(w);
@@ -1708,10 +1721,7 @@ void epmem_rit_insert_interval(agent* thisAgent, int64_t lower, int64_t upper, e
     rit_state->add_query->bind_int(2, lower);
     rit_state->add_query->bind_int(3, upper);
     rit_state->add_query->bind_int(4, id);
-    //if (lti_id)
-    //A horrible error was occuring where instead of defaulting to null in the absense of a given
-    //lti_id, another value was used, which ended up effectively assigning lti status to absurd things
-    //when they were recorded into the history for episodic memory.
+    if (rit_state == &(thisAgent->EpMem->epmem_rit_state_graph[ EPMEM_RIT_STATE_EDGE ]))
     {
         rit_state->add_query->bind_int(5, (lti_id));
     }
@@ -2270,7 +2280,8 @@ void epmem_init_db(agent* thisAgent, bool readonly)
                         }
                         else
                         {
-                            epmem_rit_insert_interval(thisAgent, range_start, time_last, temp_q2->column_int(0), &(thisAgent->EpMem->epmem_rit_state_graph[i]), temp_q2->column_int(2));
+                            int64_t now_lti = (i == EPMEM_RIT_STATE_EDGE) ? temp_q2->column_int(2) : 0;
+                            epmem_rit_insert_interval(thisAgent, range_start, time_last, temp_q2->column_int(0), &(thisAgent->EpMem->epmem_rit_state_graph[i]), now_lti);
                         }
 
                         if (i == EPMEM_RIT_STATE_EDGE)

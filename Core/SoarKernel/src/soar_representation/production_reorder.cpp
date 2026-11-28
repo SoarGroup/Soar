@@ -289,7 +289,7 @@ bool legal_to_execute_action(action* a, tc_number tc)
 
 saved_test* simplify_test(agent* thisAgent, test* t, saved_test* old_sts)
 {
-    test ct, New, subtest;
+    test ct, New = NIL, subtest;
     saved_test* saved;
     Symbol* var, *sym;
     cons* c, *prev_c, *next_c;
@@ -320,6 +320,7 @@ saved_test* simplify_test(agent* thisAgent, test* t, saved_test* old_sts)
             /* --- if no equality test was found, generate a dummy variable for it --- */
             if (!ct->eq_test || !ct->eq_test->data.referent)
             {
+                New = NIL;
                 add_gensymmed_equality_test(thisAgent, &New, 'd');
                 allocate_cons(thisAgent, &c);
                 c->first = New;
@@ -400,7 +401,6 @@ saved_test* simplify_test(agent* thisAgent, test* t, saved_test* old_sts)
              *    - Must make sure dummy variable also gets cleaned up-- */
             var = thisAgent->symbolManager->generate_new_variable("dummy-");
             New = make_test(thisAgent, var, EQUALITY_TEST);
-            thisAgent->symbolManager->symbol_remove_ref(&var);
             thisAgent->memoryManager->allocate_with_pool(MP_saved_test, &saved);
             saved->next = old_sts;
             old_sts = saved;

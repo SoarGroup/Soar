@@ -58,10 +58,12 @@ wme_list* SMem_Manager::get_direct_augs_of_id(Symbol* id, tc_number tc)
             }
         }
 
+        // HACK (9.6.6a2): Skip identifier-valued attributes (#30) until SMem/EpMem
+        // support hyperedges; SMem schema currently assumes constant attribute_s_id.
         // impasse wmes
         for (w = id->id->impasse_wmes; w != NIL; w = w->next)
         {
-            if (!w->acceptable)
+            if (!w->acceptable && !w->attr->is_sti())
             {
                 return_val->push_back(w);
             }
@@ -70,12 +72,20 @@ wme_list* SMem_Manager::get_direct_augs_of_id(Symbol* id, tc_number tc)
         // input wmes
         for (w = id->id->input_wmes; w != NIL; w = w->next)
         {
-            return_val->push_back(w);
+            if (!w->attr->is_sti())
+            {
+                return_val->push_back(w);
+            }
         }
 
         // regular wmes
         for (s = id->id->slots; s != NIL; s = s->next)
         {
+            if (s->attr->is_sti())
+            {
+                continue;
+            }
+
             for (w = s->wmes; w != NIL; w = w->next)
             {
                 if (!w->acceptable)

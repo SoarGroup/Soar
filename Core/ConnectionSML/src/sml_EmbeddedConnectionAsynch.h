@@ -38,7 +38,7 @@ namespace sml
             /** A list of messages we've received that have "ack" fields but have yet to match up to the commands which triggered them */
             MessageList     m_ReceivedMessageList ;
             
-            enum            { kMaxListSize = 10 } ;
+            enum            { kMaxListSize = 4096 } ;
             
             /** Ensures only one thread accesses the response list at a time **/
             soar_thread::Mutex  m_ListMutex ;
