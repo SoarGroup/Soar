@@ -22,7 +22,7 @@ if os.name == 'nt':
         # Finds the correct library path for Github Runner environments (cibuildwheel)
         os.path.join(sysconfig.get_config_vars('LIBDEST')[0], '..\\libs'),
     ]
-    pylib = 'python' + sysconfig.get_config_vars('VERSION')[0]
+    pylib = 'python3' if 'SOAR_PYTHON_ABI3' in env['ENV'] else ('python' + sysconfig.get_config_vars('VERSION')[0])
 else:
     lib_path = sysconfig.get_config_vars('LIBDIR')[0]
     pylib = sysconfig.get_config_vars('LIBRARY')[0]
