@@ -293,7 +293,7 @@ elif compiler == 'msvc':
         cflags.extend(' /D NO_SVS'.split())
     if GetOption('defflags'):
         if env['DEBUG']:
-            cflags.extend(' /MDd /Zi /Od /DEBUG'.split())
+            cflags.extend(' /MDd /Zi /FS /Od /DEBUG'.split())
             lnflags.extend(['/DEBUG'])
         else:
             cflags.extend(' /MD /O2 /D NDEBUG'.split())

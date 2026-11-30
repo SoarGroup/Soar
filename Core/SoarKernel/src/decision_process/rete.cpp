@@ -1031,6 +1031,7 @@ bool postpone_assertion(agent* thisAgent, production** prod, struct token_struct
     }
 
     // save the assertion on the postponed list
+    msc->is_postponed = true;
     insert_at_head_of_dll(thisAgent->postponed_assertions, msc, next, prev);
 
     return true;
@@ -1044,9 +1045,11 @@ void consume_last_postponed_assertion(agent* thisAgent)
 
     // get the most recently postponed assertion
     remove_from_dll(thisAgent->postponed_assertions, msc, next, prev);
+    msc->is_postponed = false;
 
     if (msc->p_node_tok)
     {
+        assert(msc->p_node_tok->a.p.msc == msc);
         msc->p_node_tok->a.p.msc = NIL;
         msc->p_node_tok = NIL;
     }
@@ -1064,6 +1067,7 @@ void restore_postponed_assertions(agent* thisAgent)
 
         // get the most recently postponed assertion
         remove_from_dll(thisAgent->postponed_assertions, msc, next, prev);
+        msc->is_postponed = false;
 
         assert(msc != NIL);
 
@@ -3906,12 +3910,14 @@ byte add_production_to_rete(agent* thisAgent, production* p, condition* lhs_top,
     if (refracted_inst)
     {
         insert_at_head_of_dll(p->instantiations, refracted_inst, next, prev);
-        refracted_inst->rete_p_token = NIL;
+        refracted_inst->in_prod_instantiations = true;
+        unlink_inst_from_p_token(refracted_inst);
         refracted_inst->rete_token = NIL;
         refracted_inst->rete_wme = NIL;
         thisAgent->memoryManager->allocate_with_pool(MP_ms_change, &msc);
         msc->p_node_tok = NIL;
         msc->which_assert_list = NO_ASSERT_LIST;
+        msc->is_postponed = false;
         msc->inst = refracted_inst;
         msc->p_node = p_node;
         /* Because the RETE 'artificially' refracts this instantiation (ie, it is
@@ -3951,10 +3957,7 @@ byte add_production_to_rete(agent* thisAgent, production* p, condition* lhs_top,
     else
     {
         remove_from_dll(p->instantiations, refracted_inst, next, prev);
-        if (refracted_inst->rete_p_token)
-        {
-            refracted_inst->rete_p_token->a.p.inst = NIL;
-        }
+        refracted_inst->in_prod_instantiations = false;
         if (p_node->b.p.tentative_retractions)
         {
             production_addition_result = REFRACTED_INST_DID_NOT_MATCH;
@@ -5968,12 +5971,7 @@ void p_node_left_addition(agent* thisAgent, rete_node* node, token* tok, wme* w)
     {
         msc->inst->rete_token = tok;
         msc->inst->rete_wme = w;
-        if (msc->inst->rete_p_token)
-        {
-            msc->inst->rete_p_token->a.p.inst = NIL;
-        }
-        msc->inst->rete_p_token = New;
-        New->a.p.inst = msc->inst;
+        link_inst_to_p_token(msc->inst, New);
         remove_from_dll(node->b.p.tentative_retractions, msc, next_of_node, prev_of_node);
         remove_from_dll(thisAgent->ms_retractions, msc, next, prev);
         if (msc->goal)
@@ -6010,6 +6008,7 @@ void p_node_left_addition(agent* thisAgent, rete_node* node, token* tok, wme* w)
     msc->w = w;
     msc->p_node = node;
     msc->inst = NIL;  /* just for safety */
+    msc->is_postponed = false;
     /* initialize goal regardless of run mode */
     msc->level = NO_WME_LEVEL;
     msc->goal = NIL;
@@ -6295,6 +6294,28 @@ void p_node_left_addition(agent* thisAgent, rete_node* node, token* tok, wme* w)
      and add it to tentative_retractions.
 ---------------------------------------------------------------------- */
 
+void link_inst_to_p_token(struct instantiation_struct* inst, token* p_tok)
+{
+    assert(inst != NIL);
+    assert(p_tok != NIL);
+    assert(inst->rete_p_token == NIL);
+    assert(p_tok->a.p.msc == NIL);
+    assert(p_tok->a.p.inst == NIL);
+    assert((inst->rete_token == p_tok->parent) && (inst->rete_wme == p_tok->w));
+    inst->rete_p_token = p_tok;
+    p_tok->a.p.inst = inst;
+}
+
+void unlink_inst_from_p_token(struct instantiation_struct* inst)
+{
+    if (inst->rete_p_token)
+    {
+        assert(inst->rete_p_token->a.p.inst == inst);
+        inst->rete_p_token->a.p.inst = NIL;
+        inst->rete_p_token = NIL;
+    }
+}
+
 void p_node_left_removal(agent* thisAgent, rete_node* node, token* p_tok)
 {
     ms_change* msc;
@@ -6303,15 +6324,14 @@ void p_node_left_removal(agent* thisAgent, rete_node* node, token* p_tok)
     activation_entry_sanity_check();
 
     /* --- O(1) lookup via the p-node token's direct assertion/instantiation links --- */
+    assert(!(p_tok->a.p.msc && p_tok->a.p.inst));
     msc = p_tok->a.p.msc;
     if (msc != NIL)
     {
+        assert(msc->p_node_tok == p_tok);
         assert((msc->tok == p_tok->parent) && (msc->w == p_tok->w));
         p_tok->a.p.msc = NIL;
         msc->p_node_tok = NIL;
-
-        /* --- match found in tentative_assertions, so remove it --- */
-        remove_from_dll(node->b.p.tentative_assertions, msc, next_of_node, prev_of_node);
 
         // :interrupt
         if (node->b.p.prod->interrupt > 1)
@@ -6324,17 +6344,29 @@ void p_node_left_removal(agent* thisAgent, rete_node* node, token* p_tok)
             }
         }
 
-        if (msc->which_assert_list == O_LIST)
+        if (msc->is_postponed)
         {
-            remove_from_dll(thisAgent->ms_o_assertions, msc, next, prev);
-            /* msc already defined for the assertion so the goal should be defined
-            as well. */
-            remove_from_dll(msc->goal->id->ms_o_assertions, msc, next_in_level, prev_in_level);
+            /* Postponed assertion was already removed from tentative_assertions and ms_*_assertions */
+            remove_from_dll(thisAgent->postponed_assertions, msc, next, prev);
+            msc->is_postponed = false;
         }
-        else if (msc->which_assert_list == I_LIST)
+        else
         {
-            remove_from_dll(thisAgent->ms_i_assertions, msc, next, prev);
-            remove_from_dll(msc->goal->id->ms_i_assertions, msc, next_in_level, prev_in_level);
+            /* --- match found in tentative_assertions, so remove it --- */
+            remove_from_dll(node->b.p.tentative_assertions, msc, next_of_node, prev_of_node);
+
+            if (msc->which_assert_list == O_LIST)
+            {
+                remove_from_dll(thisAgent->ms_o_assertions, msc, next, prev);
+                /* msc already defined for the assertion so the goal should be defined
+                as well. */
+                remove_from_dll(msc->goal->id->ms_o_assertions, msc, next_in_level, prev_in_level);
+            }
+            else if (msc->which_assert_list == I_LIST)
+            {
+                remove_from_dll(thisAgent->ms_i_assertions, msc, next, prev);
+                remove_from_dll(msc->goal->id->ms_i_assertions, msc, next_in_level, prev_in_level);
+            }
         }
 
         thisAgent->memoryManager->free_with_pool(MP_ms_change, msc);
@@ -6342,19 +6374,29 @@ void p_node_left_removal(agent* thisAgent, rete_node* node, token* p_tok)
         return;
     }
 
-    /* --- check the instantiation in prod->instantiations linked to this p-node token --- */
+    /* --- check the instantiation linked to this p-node token --- */
     inst = p_tok->a.p.inst;
     if (inst != NIL)
     {
+        assert(inst->rete_p_token == p_tok);
         assert((inst->rete_token == p_tok->parent) && (inst->rete_wme == p_tok->w));
-        p_tok->a.p.inst = NIL;
-        inst->rete_p_token = NIL;
-        /* --- add that instantiation to tentative_retractions --- */
+        unlink_inst_from_p_token(inst);
         inst->rete_token = NIL;
         inst->rete_wme = NIL;
+
+        if (!inst->in_prod_instantiations)
+        {
+            /* Retracted or excised while still buffered in newly_created_instantiations */
+            inst->in_ms = false;
+            activation_exit_sanity_check();
+            return;
+        }
+
+        /* --- add that instantiation to tentative_retractions --- */
         thisAgent->memoryManager->allocate_with_pool(MP_ms_change, &msc);
         msc->p_node_tok = NIL;
         msc->which_assert_list = NO_ASSERT_LIST;
+        msc->is_postponed = false;
         msc->inst = inst;
         msc->p_node = node;
         msc->tok = NIL;     /* just for safety */

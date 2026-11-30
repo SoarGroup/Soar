@@ -595,6 +595,7 @@ Symbol* rl_build_template_instantiation(agent* thisAgent, instantiation* my_temp
 
         copy_condition_list(thisAgent, my_template_instance->top_of_instantiated_conditions, &cond_top, &cond_bottom, false, false, true);
 
+        assert(thisAgent->explanationBasedChunker->sti_variablization_map_empty());
         thisAgent->symbolManager->reset_variable_generator(cond_top, NIL);
         thisAgent->explanationBasedChunker->set_rule_type(ebc_template);
         rl_add_goal_or_impasse_tests_to_conds(thisAgent, cond_top);

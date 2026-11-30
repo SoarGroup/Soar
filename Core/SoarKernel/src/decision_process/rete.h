@@ -371,9 +371,13 @@ typedef struct ms_change_struct
     Symbol* goal;
     goal_stack_level level;              /* Level of the match of the assertion or retraction */
     byte which_assert_list;              /* O_LIST, I_LIST, or NO_ASSERT_LIST */
+    bool is_postponed;                   /* true while temporarily on thisAgent->postponed_assertions */
     struct ms_change_struct* next_in_level; /* dll for goal level */
     struct ms_change_struct* prev_in_level;
 } ms_change;
+
+extern void link_inst_to_p_token(struct instantiation_struct* inst, token* p_tok);
+extern void unlink_inst_from_p_token(struct instantiation_struct* inst);
 extern void init_rete(agent* thisAgent);
 
 extern bool any_assertions_or_retractions_ready(agent* thisAgent);

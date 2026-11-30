@@ -618,8 +618,10 @@ void Explanation_Based_Chunker::remove_chunk_instantiation()
 {
     preference* lNext, *lResultPref;
 
+    unlink_inst_from_p_token(m_chunk_inst);
+    m_chunk_inst->in_prod_instantiations = false;
     excise_production(thisAgent, m_chunk_inst->prod, false, true);
-    if (m_rule_type == ebc_chunk)
+    if (m_chunk_inst->prod)
         production_remove_ref(thisAgent, m_chunk_inst->prod);
     m_chunk_inst->prod = NULL;
     m_chunk_inst->in_ms = false;
@@ -1010,6 +1012,8 @@ void Explanation_Based_Chunker::clean_up (uint64_t pClean_up_id, soar_timer* pTi
     thisAgent->explanationMemory->end_chunk_record();
     if (m_chunk_inst)
     {
+        unlink_inst_from_p_token(m_chunk_inst);
+        m_chunk_inst->in_prod_instantiations = false;
         thisAgent->memoryManager->free_with_pool(MP_instantiation, m_chunk_inst);
         m_chunk_inst = NULL;
     }
@@ -1032,12 +1036,12 @@ void Explanation_Based_Chunker::clean_up (uint64_t pClean_up_id, soar_timer* pTi
     m_rule_type                         = ebc_no_rule;
 
     clear_symbol_identity_map();
+    clear_sti_variablization_map();
     if (ebc_settings[SETTING_EBC_LEARNING_ON])
     {
         clear_id_to_identity_map();
         clean_up_identities();
         clear_cached_constraints();
-        clear_sti_variablization_map();
     }
     #if !defined(NO_TIMING_STUFF) && defined(DETAILED_TIMING_STATS)
     pTimer->stop();

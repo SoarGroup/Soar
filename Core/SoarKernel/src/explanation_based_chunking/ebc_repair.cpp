@@ -172,7 +172,6 @@ Repair_Manager::Repair_Manager(agent* myAgent, goal_stack_level  p_goal_level, u
 
 Repair_Manager::~Repair_Manager()
 {
-    thisAgent->explanationBasedChunker->clear_sti_variablization_map();
 }
 
 condition* Repair_Manager::make_condition_from_wme(wme* lWME)
@@ -333,8 +332,8 @@ bool Explanation_Based_Chunker::reorder_and_validate_chunk()
         {
             thisAgent->outputManager->display_soar_feedback(thisAgent, ebc_progress_repairing, thisAgent->trace_settings[TRACE_CHUNKS_WARNINGS_SYSPARAM]);
 
-            Repair_Manager* lRepairManager = new Repair_Manager(thisAgent, m_results_match_goal_level, m_chunk_inst->i_id);
-            lRepairManager->repair_rule(m_lhs, unconnected_syms);
+            Repair_Manager lRepairManager(thisAgent, m_results_match_goal_level, m_chunk_inst->i_id);
+            lRepairManager.repair_rule(m_lhs, unconnected_syms);
 
             delete_ungrounded_symbol_list(thisAgent, &unconnected_syms);
             unconnected_syms = new matched_symbol_list();

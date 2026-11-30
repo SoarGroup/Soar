@@ -114,7 +114,8 @@ class Explanation_Based_Chunker
         void        add_sti_variablization(Symbol* pSym, Symbol* pVar, uint64_t pInstIdentity, uint64_t pInstCIdentity);
         void        sti_variablize_test(test pTest, bool generate_identity = true);
         void        sti_variablize_rhs_symbol(rhs_value &pRhs_val, bool generate_identity = true);
-        void        clear_sti_variablization_map() { m_sym_to_var_map->clear(); };
+        void        clear_sti_variablization_map();
+        bool        sti_variablization_map_empty() const { return m_sym_to_var_map->empty(); }
 
         void        variablize_rl_condition_list   (condition* top_cond);
         action*     variablize_rl_action        (action* pRLAction, struct token_struct* tok, wme* w, double & initial_value);

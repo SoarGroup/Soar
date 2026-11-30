@@ -322,9 +322,12 @@ const std::string Explanation_Based_Chunker::add_new_singleton(singleton_element
     {
         thisAgent->outputManager->sprinta_sf(thisAgent, returnVal, "Clearing previous singleton for %y.\n", attrSym);
     }
+    else
+    {
+        singletons->insert(attrSym);
+        thisAgent->symbolManager->symbol_add_ref(attrSym);
+    }
     thisAgent->outputManager->sprinta_sf(thisAgent, returnVal, "Will unify conditions in super-states that match a WME that fits the pattern:  (%s ^%y %s)", singletonTypeToString(id_type), attrSym, singletonTypeToString(value_type));
-    singletons->insert(attrSym);
-    thisAgent->symbolManager->symbol_add_ref(attrSym);
     attrSym->sc->singleton.possible = true;
     attrSym->sc->singleton.id_type = id_type;
     attrSym->sc->singleton.value_type = value_type;

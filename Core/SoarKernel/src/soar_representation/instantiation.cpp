@@ -978,9 +978,13 @@ void init_instantiation(agent* thisAgent, instantiation* &inst, Symbol* backup_n
     inst->i_id = thisAgent->explanationBasedChunker->get_new_inst_id();
     inst->next = inst->prev = NULL;
     inst->prod = prod;
-    inst->rete_p_token = p_tok;
+    inst->rete_p_token = NIL;
     inst->rete_token = tok;
     inst->rete_wme = w;
+    if (p_tok)
+    {
+        link_inst_to_p_token(inst, p_tok);
+    }
 
     inst->backtrace_number = 0;
     inst->match_goal = NULL;
@@ -992,6 +996,7 @@ void init_instantiation(agent* thisAgent, instantiation* &inst, Symbol* backup_n
     inst->tested_LTM = false;
 
     inst->in_ms = false;
+    inst->in_prod_instantiations = false;
     inst->in_newly_created = false;
     inst->in_newly_deleted = false;
     inst->GDS_evaluated_already = false;
@@ -1357,6 +1362,9 @@ void deallocate_instantiation(agent* thisAgent, instantiation*& inst)
         instantiation* lDelInst = *riter;
         lProdName = lDelInst->prod_name ? lDelInst->prod_name->sc->name : NULL;
 
+        unlink_inst_from_p_token(lDelInst);
+        lDelInst->in_prod_instantiations = false;
+
         deallocate_condition_list(thisAgent, lDelInst->top_of_instantiated_conditions);
 
         /* Clean up operator selection knowledge */
@@ -1403,6 +1411,10 @@ void deallocate_instantiation(agent* thisAgent, instantiation*& inst)
                 {
                     production_remove_ref(thisAgent, lDelInst->prod);
                 }
+            }
+            else
+            {
+                production_remove_ref(thisAgent, lDelInst->prod);
             }
         }
 
@@ -1465,15 +1477,12 @@ void retract_instantiation(agent* thisAgent, instantiation* inst)
         pref = next;
     }
     /* prod may not exist if rule was manually excised */
+    unlink_inst_from_p_token(inst);
     if (inst->prod)
     {
         /* remove inst from list of instantiations of this production */
         remove_from_dll(inst->prod->instantiations, inst, next, prev);
-        if (inst->rete_p_token)
-        {
-            inst->rete_p_token->a.p.inst = NIL;
-            inst->rete_p_token = NIL;
-        }
+        inst->in_prod_instantiations = false;
 
         production* prod = inst->prod;
 

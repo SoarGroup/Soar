@@ -3148,17 +3148,23 @@ void assert_new_preferences(agent* thisAgent, preference_list& bufdeallo)
             {
                 if (inst->prod)
                 {
+                    assert(inst->prod->p_node != NIL);
+                    assert(inst->rete_p_token != NIL);
+                    assert(inst->rete_p_token->a.p.inst == inst);
+                    assert((inst->rete_token == inst->rete_p_token->parent) && (inst->rete_wme == inst->rete_p_token->w));
                     inst->in_newly_created = false;
                     insert_at_head_of_dll(inst->prod->instantiations, inst, next, prev);
-                    if (inst->rete_p_token)
-                    {
-                        inst->rete_p_token->a.p.inst = inst;
-                    }
+                    inst->in_prod_instantiations = true;
                 }
                 else
                 {
+                    assert(inst->rete_p_token == NIL);
                     inst->in_ms = false;
                 }
+            }
+            else
+            {
+                assert(inst->rete_p_token == NIL);
             }
 
             if (thisAgent->trace_settings[TRACE_ASSERTIONS_SYSPARAM])
@@ -3222,9 +3228,18 @@ void assert_new_preferences(agent* thisAgent, preference_list& bufdeallo)
                     preference_remove_ref(thisAgent, pref);
                 }
             }
+
+            if (!inst->in_ms)
+            {
+                inst->in_newly_created = false;
+                if (!inst->in_newly_deleted)
+                {
+                    possibly_deallocate_instantiation(thisAgent, inst);
+                }
+            }
         }
     }
-    if (!thisAgent->Decider->settings[DECIDER_KEEP_TOP_OPREFS] && !thisAgent->newly_deleted_instantiations.empty())
+    if (!thisAgent->newly_deleted_instantiations.empty())
     {
         instantiation* lDeleteInst;
         for (auto iter = thisAgent->newly_deleted_instantiations.begin(); iter != thisAgent->newly_deleted_instantiations.end(); iter++)

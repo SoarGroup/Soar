@@ -1094,6 +1094,63 @@ void MiscTests::testRLUpdateAndTemplateDefects()
     std::string tpl2 = agent->ExecuteCommandLine("print rl*tpl*2");
     assertTrue_msg("#28 template rule merged operator variables: " + tpl2, tpl2.find("^tag t1") == std::string::npos);
 
+    // #28 across init-soar + MP_chunk_element pool return:
+    // After init-soar frees episode 1 identifiers, episode 2 template rules must still give state,
+    // operator, and item distinct variables and receive RL updates in episode 3, without leaking chunk_element blocks.
+    tearDown(false);
+    setUp();
+    agent->ExecuteCommandLine("excise --all");
+    agent->ExecuteCommandLine("rl --set learning on");
+    agent->ExecuteCommandLine("decide indifferent-selection --epsilon-greedy");
+    agent->ExecuteCommandLine(
+        "sp {test*propose*init (state <s> ^superstate nil -^name) --> (<s> ^operator <o> +) (<o> ^name init)}\n"
+        "sp {test*apply*init (state <s> ^operator.name init) --> (<s> ^name test ^item <i1> <i2>) (<i1> ^value 1) (<i2> ^value 2)}\n"
+        "sp {test*propose*pick (state <s> ^name test ^item <i>) --> (<s> ^operator <o> + =) (<o> ^name pick ^item <i>)}\n"
+        "sp {test*apply*pick (state <s> ^operator.name pick) --> (halt)}\n"
+        "sp {test*rl*pick :template (state <s> ^name test ^operator <o> +) (<o> ^name pick ^item <i>) (<i> ^value <v>) --> (<s> ^operator <o> = 0)}");
+    agent->ExecuteCommandLine("srand 1");
+    agent->ExecuteCommandLine("run");
+    agent->ExecuteCommandLine("init-soar");
+    agent->ExecuteCommandLine(
+        "sp {test*apply*init (state <s> ^operator.name init) --> (<s> ^name test ^item <i1> <i2>) (<i1> ^value 3) (<i2> ^value 4)}");
+    agent->ExecuteCommandLine("run");
+    std::string pick3 = agent->ExecuteCommandLine("print rl*test*rl*pick*3");
+    std::string pick4 = agent->ExecuteCommandLine("print rl*test*rl*pick*4");
+    assertTrue_msg("#28 post-init-soar rl*test*rl*pick*3 merged state and item variables: " + pick3,
+                   pick3.find("(<i1> ^value 3)") != std::string::npos || pick3.find("(<c1> ^value 3)") != std::string::npos);
+    assertTrue_msg("#28 post-init-soar rl*test*rl*pick*4 merged state and item variables: " + pick4,
+                   pick4.find("(<i1> ^value 4)") != std::string::npos || pick4.find("(<c1> ^value 4)") != std::string::npos);
+    agent->ExecuteCommandLine("init-soar");
+    agent->ExecuteCommandLine("run");
+    std::string rlAfterEp3 = agent->ExecuteCommandLine("print --rl");
+    assertTrue_msg("#28 post-init-soar template rules received 0 updates after episode 3: " + rlAfterEp3,
+                   rlAfterEp3.find("rl*test*rl*pick*3  0.000000") == std::string::npos ||
+                   rlAfterEp3.find("rl*test*rl*pick*4  0.000000") == std::string::npos);
+
+    // Verify clear_sti_variablization_map returns chunk_element entries to MP_chunk_element (0 pool growth over 1,500 instantiations)
+    tearDown(false);
+    setUp();
+    agent->ExecuteCommandLine("excise --all");
+    agent->ExecuteCommandLine("rl --set learning on");
+    agent->ExecuteCommandLine(
+        "sp {propose*init (state <s> ^superstate nil -^k) --> (<s> ^operator <o> + =) (<o> ^name step ^next 1)}\n"
+        "sp {propose*step (state <s> ^k { <k> < 1500 }) --> (<s> ^operator <o> + =) (<o> ^name step ^next (+ <k> 1))}\n"
+        "sp {apply*step1 (state <s> -^k ^operator <o>) (<o> ^name step ^next <n>) --> (<s> ^k <n>)}\n"
+        "sp {apply*step2 (state <s> ^k <k> ^operator <o>) (<o> ^name step ^next <n>) --> (<s> ^k <k> - <n>)}\n"
+        "sp {rl*tpl*pool :template (state <s> ^operator <o> +) (<o> ^name step ^next <n>) --> (<s> ^operator <o> = 0)}");
+    agent->ExecuteCommandLine("run 1505");
+    std::string memStats = agent->ExecuteCommandLine("stats -m");
+    assertTrue_msg("MP_chunk_element leaked blocks across 1,500 template instantiations: " + memStats,
+                   memStats.find("chunk_element         32     1023       1") != std::string::npos);
+
+    // Duplicate chunk singleton declaration under chunk never must not leak symbol refcounts on teardown
+    tearDown(false);
+    setUp();
+    agent->ExecuteCommandLine("excise --all");
+    agent->ExecuteCommandLine("chunk never");
+    agent->ExecuteCommandLine("chunk singleton any custom-singleton-attr any");
+    agent->ExecuteCommandLine("chunk singleton any custom-singleton-attr any");
+
     // #33: Learning a chunk whose single action is a computed numeric-indifferent preference (= (+ 1 <d>)) must not crash
     tearDown(false);
     setUp();
@@ -1324,6 +1381,111 @@ void MiscTests::testSanitizerAndPushArchitecture()
     agent->Commit();
     std::string mixedS1 = agent->ExecuteCommandLine("print S1 -d 2");
     assertTrue_msg("Mixed IE/PE tentative retraction failed: " + mixedS1, mixedS1.find("^done yes") != std::string::npos);
+
+    // 6. Bidirectional p_tok <-> inst link across newly_created_instantiations when excised + MP_token reused in same pass
+    tearDown(false);
+    setUp();
+    agent->ExecuteCommandLine("excise --all");
+    agent->ExecuteCommandLine("sp {init (state <s> ^superstate nil) --> (<s> ^a 1 ^b 2)}");
+    agent->ExecuteCommandLine("sp {helperA (state <s> ^superstate nil ^io.input-link.go 1 ^a 1) --> (<s> ^ha 1)}");
+    agent->ExecuteCommandLine("sp {helperB (state <s> ^superstate nil ^io.input-link.go 1 ^b 2) --> (<s> ^hb 1)}");
+    agent->ExecuteCommandLine("sp {rule2 (state <s> ^superstate nil ^io.input-link.go 1 ^b 2) --> "
+                              "(<s> ^out2 (cmd excise rule1)) "
+                              "(<s> ^out3 (cmd |sp {rule3 (state <s> ^superstate nil ^io.input-link.go 1 ^b 2) --> (<s> ^res3 yes)}|))}");
+    agent->ExecuteCommandLine("sp {rule1 (state <s> ^superstate nil ^io.input-link.go 1 ^a 1) --> (<s> ^res1 yes)}");
+    sml::WMElement* w_go = agent->GetInputLink()->CreateIntWME("go", 1);
+    agent->Commit();
+    agent->RunSelf(2);
+    std::string excS1 = agent->ExecuteCommandLine("print S1");
+    assertTrue_msg("Excised rule1 should not assert i-supported ^res1, while rule3 should assert ^res3: " + excS1,
+                   excS1.find("^res1 yes") == std::string::npos && excS1.find("^res3 yes") != std::string::npos);
+    w_go->DestroyWME();
+    agent->Commit();
+    agent->RunSelf(2);
+    std::string excS1After = agent->ExecuteCommandLine("print S1");
+    assertTrue_msg("rule3 failed to retract ^res3 cleanly after MP_token reuse: " + excS1After,
+                   excS1After.find("^res3 yes") == std::string::npos);
+
+    // 7. Duplicate justification in same elaboration pass must not overwrite replacement p_tok or leave zombie WME/justification
+    tearDown(false);
+    setUp();
+    agent->ExecuteCommandLine("excise --all");
+    agent->ExecuteCommandLine("chunk never");
+    agent->ExecuteCommandLine("sp {init (state <s> ^superstate nil) --> (<s> ^cand 1 ^cand 2)}");
+    agent->ExecuteCommandLine("sp {prop (state <s> ^superstate nil ^io.input-link.go 1 ^cand <c>) --> (<s> ^operator <o> +) (<o> ^c <c>)}");
+    agent->ExecuteCommandLine("sp {sub*setup (state <s> ^superstate <s1>) --> (<s> ^sub 1 ^sub 2)}");
+    agent->ExecuteCommandLine("sp {sub*retA (state <s> ^superstate <s1> ^sub <n>) (<s1> ^io.input-link.go 1) --> (<s1> ^res 1)}");
+    w_go = agent->GetInputLink()->CreateIntWME("go", 1);
+    agent->Commit();
+    agent->RunSelf(3);
+    assertTrue_msg("Justification did not create ^res 1", std::string(agent->ExecuteCommandLine("print S1")).find("^res 1") != std::string::npos);
+    w_go->DestroyWME();
+    agent->Commit();
+    agent->RunSelf(3);
+    std::string dupJustS1 = agent->ExecuteCommandLine("print S1");
+    std::string dupJustLeft = agent->ExecuteCommandLine("print --justifications");
+    assertTrue_msg("Duplicate justification left zombie ^res 1 or unexcised justification: " + dupJustS1 + " / " + dupJustLeft,
+                   dupJustS1.find("^res 1") == std::string::npos && dupJustLeft.find("justify") == std::string::npos);
+
+    // 8. Postponed assertion retracted mid-pass before restore_postponed_assertions
+    tearDown(false);
+    setUp();
+    agent->ExecuteCommandLine("excise --all");
+    agent->ExecuteCommandLine("sp {init (state <s> ^superstate nil) --> (<s> ^cand 1 ^cand 2)}");
+    agent->ExecuteCommandLine("sp {prop (state <s> ^superstate nil ^cand <c>) --> (<s> ^operator <o> +) (<o> ^c <c>)}");
+    agent->ExecuteCommandLine("sp {s1*change (state <s> ^superstate nil ^io.input-link.go 1) --> (<s> ^s1-active 1)}");
+    agent->ExecuteCommandLine("sp {s2*postponed (state <s> ^superstate <s1>) (<s1> ^io.input-link.go 1) --> (<s1> ^from-s2 1)}");
+    agent->ExecuteCommandLine("sp {s2*local (state <s> ^superstate <s1>) (<s1> ^io.input-link.go 1) --> (<s> ^excised (cmd excise s2*postponed))}");
+    agent->RunSelf(2);
+    w_go = agent->GetInputLink()->CreateIntWME("go", 1);
+    agent->Commit();
+    agent->RunSelf(2);
+    assertTrue_msg("Mid-pass excised postponed assertion still fired",
+                   std::string(agent->ExecuteCommandLine("print S1")).find("^from-s2 1") == std::string::npos);
+    w_go->DestroyWME();
+    agent->Commit();
+
+    // 9. Excised non-justification rules release MP_production and documentation strings after instantiation deallocation
+    tearDown(false);
+    setUp();
+    auto getStatsStringsLine = [this]() -> std::string
+    {
+        std::string stats = agent->ExecuteCommandLine("stats -m");
+        std::istringstream iss(stats);
+        std::string line;
+        while (std::getline(iss, line))
+        {
+            if (line.find("bytes for strings") != std::string::npos)
+            {
+                return line;
+            }
+        }
+        return "";
+    };
+    std::string baselineStrings;
+    for (int rnd = 0; rnd < 3; ++rnd)
+    {
+        for (int i = 0; i < 200; ++i)
+        {
+            std::string cmd = "sp {r_" + std::to_string(rnd) + "_" + std::to_string(i) +
+                              " \"doc " + std::to_string(rnd) + " " + std::to_string(i) +
+                              "\" (state <s> ^superstate nil) --> (<s> ^x " + std::to_string(i) + ")}";
+            agent->ExecuteCommandLine(cmd.c_str());
+        }
+        agent->RunSelf(1);
+        agent->ExecuteCommandLine("excise --all");
+        agent->ExecuteCommandLine("init-soar");
+        std::string curStrings = getStatsStringsLine();
+        if (rnd == 0)
+        {
+            baselineStrings = curStrings;
+        }
+        else
+        {
+            assertTrue_msg("MP_production / documentation strings leaked across excise --all rounds: " + baselineStrings + " vs " + curStrings,
+                           !curStrings.empty() && curStrings == baselineStrings);
+        }
+    }
 
     // Part II: CreateKernelInNewThread + CreateRemoteConnection push/wait wakeup
     sml::Kernel* asyncKernel = sml::Kernel::CreateKernelInNewThread(12345);

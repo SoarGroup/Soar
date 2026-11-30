@@ -1,19 +1,42 @@
 #include "ebc.h"
 
 #include "agent.h"
+#include "memory_manager.h"
 #include "symbol_manager.h"
 #include "rhs.h"
 #include "test.h"
 
+void Explanation_Based_Chunker::clear_sti_variablization_map()
+{
+    for (auto it = m_sym_to_var_map->begin(); it != m_sym_to_var_map->end(); ++it)
+    {
+        chunk_element* lVarInfo = it->second;
+        if (lVarInfo->variable_sym)
+        {
+            lVarInfo->variable_sym->var->instantiated_sym = NULL;
+        }
+        thisAgent->memoryManager->free_with_pool(MP_chunk_element, lVarInfo);
+    }
+    m_sym_to_var_map->clear();
+}
+
 void Explanation_Based_Chunker::add_sti_variablization(Symbol* pSym, Symbol* pVar, uint64_t pInstIdentity, uint64_t pInstCIdentity)
 {
     chunk_element* lVarInfo;
-    thisAgent->memoryManager->allocate_with_pool(MP_chunk_element, &lVarInfo);
+    auto iter_sym = m_sym_to_var_map->find(pSym);
+    if (iter_sym == m_sym_to_var_map->end())
+    {
+        thisAgent->memoryManager->allocate_with_pool(MP_chunk_element, &lVarInfo);
+        (*m_sym_to_var_map)[pSym] = lVarInfo;
+    }
+    else
+    {
+        lVarInfo = iter_sym->second;
+    }
     lVarInfo->variable_sym = pVar;
     pVar->var->instantiated_sym = pSym;
     lVarInfo->inst_identity = pInstIdentity;
     lVarInfo->cv_id = pInstCIdentity;
-    (*m_sym_to_var_map)[pSym] = lVarInfo;
 }
 
 void Explanation_Based_Chunker::sti_variablize_test(test pTest, bool generate_identity)
@@ -109,7 +132,10 @@ void Explanation_Based_Chunker::sti_variablize_rhs_symbol(rhs_value &pRhs_val, b
     if (has_variablization)
     {
         thisAgent->symbolManager->symbol_remove_ref(&rs->referent);
-        thisAgent->symbolManager->symbol_add_ref(var);
+        if (!was_unbound)
+        {
+            thisAgent->symbolManager->symbol_add_ref(var);
+        }
         rs->referent = var;
         rs->inst_identity = lMatchedIdentity;
         rs->cv_id = lMatchedCIdentity;
