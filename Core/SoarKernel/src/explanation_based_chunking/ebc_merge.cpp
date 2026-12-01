@@ -14,6 +14,7 @@ void Explanation_Based_Chunker::clear_merge_map()
 
 void Explanation_Based_Chunker::merge_values_in_conds(condition* pDestCond, condition* pSrcCond)
 {
+    copy_non_identical_tests(thisAgent, &(pDestCond->data.tests.id_test), pSrcCond->data.tests.id_test);
     copy_non_identical_tests(thisAgent, &(pDestCond->data.tests.attr_test), pSrcCond->data.tests.attr_test);
     copy_non_identical_tests(thisAgent, &(pDestCond->data.tests.value_test), pSrcCond->data.tests.value_test);
     thisAgent->explanationMemory->increment_stat_merged_conditions();

@@ -1059,6 +1059,85 @@ void MiscTests::testIdentifierAttrAndEBCDefects()
         assertTrue_msg(std::string("mode=") + mode + " failed multi-level NCC ungrounded-STI chunk/justification: " + s1AllOk,
                        s1AllOk.find("^all-ok yes") != std::string::npos);
     }
+
+    // EBC stale-support defect: when an i-supported WME initially has two supporting preferences and its recorded
+    // creator retracts while another preference still sustains the WME, trace_locals must resolve to the live
+    // support (both across decision cycles and in the same elaboration wave before decide_non_context_slot runs),
+    // while keeping historical support when the WME itself was removed before an o-supported step.
+    const std::string staleBaseRules =
+        "sp {top*propose*go (state <s> ^superstate nil ^objs -^done) --> (<s> ^operator <o> +) (<o> ^name go)}\n"
+        "sp {sub*propose*make (state <s> ^superstate <ss> -^made) --> (<s> ^operator <o> + >) (<o> ^name make)}\n"
+        "sp {sub*apply*make*done (state <s> ^operator.name make) --> (<s> ^made true)}\n"
+        "sp {sub*apply*make*copy (state <s> ^operator.name make ^superstate.objs <obj>) (<obj> ^color red ^name $ <n>) --> "
+        "(<s> ^copy <c>) (<c> ^name <n> ^bad yes)}\n"
+        "sp {sub*elaborate*flag (state <s> ^copy <c>) (<c> ^bad yes) --> (<s> ^flag true)}\n"
+        "sp {sub*propose*fix (state <s> ^superstate.fix <f> ^copy <c> -^did-fix) (<c> ^name <f> ^bad yes) --> "
+        "(<s> ^operator <o> + >) (<o> ^name fix ^target <c>)}\n"
+        "sp {sub*apply*fix (state <s> ^operator <o>) (<o> ^name fix ^target <c>) (<c> ^bad yes) --> "
+        "(<c> ^bad yes -) (<s> ^did-fix true)}\n";
+
+    tearDown(false);
+    setUp();
+    agent->ExecuteCommandLine("excise --all");
+    agent->ExecuteCommandLine("chunk always");
+    agent->ExecuteCommandLine("explain all on");
+    agent->ExecuteCommandLine(
+        ("sp {top*init (state <s> ^superstate nil) --> (<s> ^objs <a> <b> ^fix a) (<a> ^name a ^color red) (<b> ^name b ^color red)}\n" +
+         staleBaseRules +
+         "sp {sub*propose*finish (state <s> ^flag true) --> (<s> ^operator <o> + <) (<o> ^name finish)}\n"
+         "sp {sub*apply*finish (state <s> ^operator.name finish ^did-fix true ^superstate <ss>) --> (<ss> ^done true)}").c_str());
+    agent->RunSelf(10);
+    std::string staleChunk = agent->ExecuteCommandLine("print --chunks --full");
+    assertTrue_msg("EBC backtraced through retracted support and omitted remaining red object b: " + staleChunk,
+                   staleChunk.find("^name b") != std::string::npos && staleChunk.find("^name a") != std::string::npos);
+
+    // Verify check-one-object: with learning off and only `a` red (`b` blue), the learned chunk must NOT fire
+    tearDown(false);
+    setUp();
+    agent->ExecuteCommandLine("excise --all");
+    agent->ExecuteCommandLine("chunk never");
+    agent->ExecuteCommandLine(
+        ("sp {top*init (state <s> ^superstate nil) --> (<s> ^objs <a> <b> ^fix a) (<a> ^name a ^color red) (<b> ^name b ^color blue)}\n" +
+         staleBaseRules +
+         "sp {sub*propose*finish (state <s> ^flag true) --> (<s> ^operator <o> + <) (<o> ^name finish)}\n"
+         "sp {sub*apply*finish (state <s> ^operator.name finish ^did-fix true ^superstate <ss>) --> (<ss> ^done true)}\n" +
+         staleChunk).c_str());
+    agent->RunSelf(10);
+    std::string s1CheckOne = agent->ExecuteCommandLine("print S1");
+    assertTrue_msg("Learned chunk over-generally produced ^done true when b was blue: " + s1CheckOne,
+                   s1CheckOne.find("^done true") == std::string::npos);
+
+    // Same-wave elaboration variant (result fires before retract_instantiation / decide_non_context_slot)
+    tearDown(false);
+    setUp();
+    agent->ExecuteCommandLine("excise --all");
+    agent->ExecuteCommandLine("chunk always");
+    agent->ExecuteCommandLine(
+        ("sp {top*init (state <s> ^superstate nil) --> (<s> ^objs <a> <b> ^fix a) (<a> ^name a ^color red) (<b> ^name b ^color red)}\n" +
+         staleBaseRules +
+         "sp {sub*elab*finish (state <s> ^flag true ^did-fix true ^superstate <ss>) --> (<ss> ^done true)}").c_str());
+    agent->RunSelf(10);
+    std::string sameWaveChunk = agent->ExecuteCommandLine("print --chunks --full");
+    assertTrue_msg("Same-wave EBC backtraced through pending-retraction support and omitted b: " + sameWaveChunk,
+                   sameWaveChunk.find("^name b") != std::string::npos && sameWaveChunk.find("^name a") != std::string::npos);
+
+    // Historical removed-WME o-supported step must still retain its original backtrace support
+    tearDown(false);
+    setUp();
+    agent->ExecuteCommandLine("excise --all");
+    agent->ExecuteCommandLine("chunk always");
+    agent->ExecuteCommandLine(
+        "sp {top*init (state <s> ^superstate nil) --> (<s> ^req-color red)}\n"
+        "sp {top*propose*go (state <s> ^superstate nil ^req-color -^done) --> (<s> ^operator <o> +) (<o> ^name go)}\n"
+        "sp {sub*elab*temp (state <s> ^superstate <ss> -^step2) (<ss> ^req-color red) --> (<s> ^temp-ok true)}\n"
+        "sp {sub*propose*s1 (state <s> ^temp-ok true -^step2) --> (<s> ^operator <o> + >) (<o> ^name s1)}\n"
+        "sp {sub*apply*s1 (state <s> ^operator.name s1 ^temp-ok true) --> (<s> ^step2 true)}\n"
+        "sp {sub*propose*s2 (state <s> ^step2 true) --> (<s> ^operator <o> +) (<o> ^name s2)}\n"
+        "sp {sub*apply*s2 (state <s> ^operator.name s2 ^step2 true ^superstate <ss>) --> (<ss> ^done true)}");
+    agent->RunSelf(10);
+    std::string histChunk = agent->ExecuteCommandLine("print --chunks --full");
+    assertTrue_msg("Historical support of removed local WME behind o-supported step was lost: " + histChunk,
+                   histChunk.find("^req-color red") != std::string::npos);
 }
 
 void MiscTests::testRLUpdateAndTemplateDefects()

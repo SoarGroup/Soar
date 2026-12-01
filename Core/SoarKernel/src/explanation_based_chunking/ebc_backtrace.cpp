@@ -24,7 +24,7 @@
 #include "preference.h"
 #include "print.h"
 #include "production.h"
-#include "instantiation.h"
+#include "slot.h"
 #include "soar_TraceNames.h"
 #include "symbol.h"
 #include "symbol_manager.h"
@@ -255,6 +255,109 @@ void Explanation_Based_Chunker::backtrace_through_OSK(cons* pOSKPrefList, uint64
         }
     }
 }
+static inline bool pref_is_live_for_backtrace(preference* pref)
+{
+    if (!pref || !pref->in_tm)
+    {
+        return false;
+    }
+    if (!pref->o_supported && pref->inst && pref->inst->prod &&
+        pref->inst->in_prod_instantiations && pref->inst->rete_p_token == NIL)
+    {
+        /* I-supported instantiation already lost its Rete match and is queued in ms_retractions */
+        return false;
+    }
+    return true;
+}
+
+static preference* resolve_live_bt_trace(agent* thisAgent, condition* cond)
+{
+    preference* lTrace = cond->bt.trace;
+    if (!lTrace || pref_is_live_for_backtrace(lTrace))
+    {
+        return lTrace;
+    }
+
+    wme* w = cond->bt.wme_;
+    if (!w || w->removed_from_wm)
+    {
+        /* WME itself is no longer in WM (e.g., historical support of an earlier o-supported step) */
+        return lTrace;
+    }
+
+    preference* replacement = NULL;
+    if (w->preference && (w->preference->value == w->value) && pref_is_live_for_backtrace(w->preference))
+    {
+        replacement = w->preference;
+    }
+    else
+    {
+        /* Same-wave fallback before decide_non_context_slot / do_acceptable_preference_wme_changes_for_slot
+         * has updated w->preference: find a live require/acceptable preference supporting w->value. */
+        slot* s = lTrace->slot ? lTrace->slot : find_slot(w->id, w->attr);
+        if (s)
+        {
+            bool rejected = false;
+            if (!w->acceptable && !s->isa_context_slot)
+            {
+                for (preference* rp = s->preferences[PROHIBIT_PREFERENCE_TYPE]; rp != NIL && !rejected; rp = rp->next)
+                {
+                    if ((rp->value == w->value) && pref_is_live_for_backtrace(rp)) rejected = true;
+                }
+                for (preference* rp = s->preferences[REJECT_PREFERENCE_TYPE]; rp != NIL && !rejected; rp = rp->next)
+                {
+                    if ((rp->value == w->value) && pref_is_live_for_backtrace(rp)) rejected = true;
+                }
+            }
+            if (!rejected)
+            {
+                for (preference* p = s->preferences[REQUIRE_PREFERENCE_TYPE]; p != NIL && !replacement; p = p->next)
+                {
+                    if ((p->value == w->value) && pref_is_live_for_backtrace(p)) replacement = p;
+                }
+                for (preference* p = s->preferences[ACCEPTABLE_PREFERENCE_TYPE]; p != NIL && !replacement; p = p->next)
+                {
+                    if ((p->value == w->value) && pref_is_live_for_backtrace(p)) replacement = p;
+                }
+            }
+        }
+    }
+
+    if (!replacement)
+    {
+        return lTrace;
+    }
+
+    if (cond->inst && (replacement->level > cond->inst->match_goal_level))
+    {
+        preference* level_clone = find_clone_for_level(replacement, cond->inst->match_goal_level);
+        if (level_clone)
+        {
+            replacement = level_clone;
+        }
+    }
+
+    if ((replacement != lTrace) && cond->inst)
+    {
+        #ifndef DO_TOP_LEVEL_COND_REF_CTS
+        if (cond->inst->match_goal_level > TOP_GOAL_LEVEL)
+        #endif
+        {
+            preference_add_ref(replacement);
+            cond->bt.trace = replacement;
+            preference_remove_ref(thisAgent, lTrace);
+        }
+        #ifndef DO_TOP_LEVEL_COND_REF_CTS
+        else
+        {
+            cond->bt.trace = replacement;
+        }
+        #endif
+    }
+
+    return replacement;
+}
+
 void Explanation_Based_Chunker::trace_locals()
 {
 
@@ -285,9 +388,10 @@ void Explanation_Based_Chunker::trace_locals()
         }
 
         bt_pref = NULL;
-        if (cond->bt.trace)
+        preference* lTrace = resolve_live_bt_trace(thisAgent, cond);
+        if (lTrace)
         {
-            bt_pref = (cond->bt.trace->level != m_results_match_goal_level) ? find_clone_for_level(cond->bt.trace, m_results_match_goal_level) : cond->bt.trace;
+            bt_pref = (lTrace->level != m_results_match_goal_level) ? find_clone_for_level(lTrace, m_results_match_goal_level) : lTrace;
         }
         if (bt_pref)
         {
