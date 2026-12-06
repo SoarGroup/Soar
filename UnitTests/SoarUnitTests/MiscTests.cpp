@@ -1729,5 +1729,35 @@ void MiscTests::testSanitizerAndPushArchitecture()
     agent->ExecuteCommandLine("clog nonexistent_dir_soar_test_99999/impossible.txt");
     assertFalse_msg("clog silently succeeded on non-existent directory path",
                     agent->GetLastCommandLineResult());
+
+    // Pipe-quoted symbols inside `print` WME patterns and CLI lexeme parsing
+    tearDown(false);
+    setUp();
+    agent->ExecuteCommandLine("sp {|pipe prod| (state <s> ^superstate nil) --> "
+                              "(<s> ^cell <c1> <c2> <c3>) "
+                              "(<c1> ^row 15 ^column 44 ^content not-yet-observed) "
+                              "(<c2> ^row 15 ^column 43 ^content |iron bars|) "
+                              "(<c3> ^|attr #; two  spaces| |a\\|b|)}");
+    assertTrue_msg("Failed to source |pipe prod|", agent->GetLastCommandLineResult());
+    agent->RunSelf(1);
+
+    std::string pIron = agent->ExecuteCommandLine("p (* ^content |iron bars|)");
+    assertTrue_msg("p (* ^content |iron bars|) failed: " + pIron,
+                   pIron.find("^column 43") != std::string::npos &&
+                   pIron.find("|iron bars|") != std::string::npos &&
+                   pIron.find("No production named") == std::string::npos);
+
+    std::string pBrace = agent->ExecuteCommandLine("p {(* ^content |iron bars|)}");
+    assertTrue_msg("p {(* ^content |iron bars|)} failed: " + pBrace,
+                   pBrace.find("^column 43") != std::string::npos);
+
+    std::string pSpecial = agent->ExecuteCommandLine("p (* ^|attr #; two  spaces| |a\\|b|)");
+    assertTrue_msg("p (* ^|attr #; two  spaces| |a\\|b|) failed: " + pSpecial,
+                   pSpecial.find("|attr #; two  spaces|") != std::string::npos &&
+                   pSpecial.find("|a\\|b|") != std::string::npos);
+
+    std::string pPipeProd = agent->ExecuteCommandLine("p |pipe prod|");
+    assertTrue_msg("p |pipe prod| failed to print pipe-named production: " + pPipeProd,
+                   pPipeProd.find("sp {|pipe prod|") != std::string::npos);
 }
 

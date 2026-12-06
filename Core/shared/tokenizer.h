@@ -477,8 +477,13 @@ namespace soar
                         argv.push_back(word);
                         // pipes need to be saved for proper parsing later
                         argv.back().push_back('|');
-                        read_quoted_string(argv, '|');
+                        read_pipe_string(argv);
                         argv.back().push_back('|');
+                        if (current.good() && !current.eof() && !isspace(static_cast<unsigned char>(current.get())) &&
+                            current.get() != ';' && current.get() != '#')
+                        {
+                            read_normal_word(argv);
+                        }
                         break;
 
                     case '{':
@@ -520,6 +525,16 @@ namespace soar
                             skip_to_end_of_line();
                             return;
 
+                        case '|':
+                            argv.back().push_back('|');
+                            read_pipe_string(argv);
+                            if (current.bad())
+                            {
+                                return;
+                            }
+                            argv.back().push_back('|');
+                            continue;
+
                         default:
                             current.increment();
                             break;
@@ -527,7 +542,7 @@ namespace soar
 
                     argv.back().push_back(c);
                 }
-                while (!current.eof() && !isspace(current.get()));
+                while (!current.eof() && !isspace(static_cast<unsigned char>(current.get())));
             }
 
             /**
@@ -593,6 +608,38 @@ namespace soar
                 }
 
                 current.increment(); // consume quote_char
+            }
+
+            /**
+             * Read a pipe-quoted symbol whose outer pipes and escape backslashes
+             * are preserved for downstream Soar lexing.
+             */
+            void read_pipe_string(std::vector< std::string >& argv)
+            {
+                current.increment(); // consume opening '|'
+
+                while (current.get() != '|')
+                {
+                    if (current.get() == 0)
+                    {
+                        set_error("unexpected eof");
+                        return;
+                    }
+                    if (current.get() == '\\')
+                    {
+                        current.increment();
+                        if (current.get() == 0)
+                        {
+                            set_error("unexpected eof");
+                            return;
+                        }
+                        argv.back().push_back('\\');
+                    }
+                    argv.back().push_back(current.get());
+                    current.increment();
+                }
+
+                current.increment(); // consume closing '|'
             }
 
             /**
