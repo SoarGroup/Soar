@@ -891,6 +891,7 @@ void Explanation_Based_Chunker::learn_rule_from_instance(instantiation* inst, in
         m_rhs = variablize_results_into_actions();
     } else {
         update_identities_in_condition_list(m_lhs);
+        merge_conditions();
         m_rhs = convert_results_into_actions();
     }
 

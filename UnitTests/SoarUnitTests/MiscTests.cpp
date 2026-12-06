@@ -1759,5 +1759,64 @@ void MiscTests::testSanitizerAndPushArchitecture()
     std::string pPipeProd = agent->ExecuteCommandLine("p |pipe prod|");
     assertTrue_msg("p |pipe prod| failed to print pipe-named production: " + pPipeProd,
                    pPipeProd.find("sp {|pipe prod|") != std::string::npos);
+
+    // Justification duplicate-condition merging under `chunk only` & substate identity preservation
+    tearDown(false);
+    setUp();
+    agent->ExecuteCommandLine("chunk only");
+    agent->ExecuteCommandLine("sp {j-init (state <s> ^superstate nil) --> (<s> ^world <w> ^operator <o> +) (<w> ^val 1) (<o> ^name j-sub)}");
+    agent->ExecuteCommandLine("sp {j-e1 (state <s> ^superstate <ss>) (<ss> ^world <w>) (<w> ^val 1) --> (<s> ^f1 1)}");
+    agent->ExecuteCommandLine("sp {j-e2 (state <s> ^superstate <ss>) (<ss> ^world <w>) (<w> ^val 1) --> (<s> ^f2 1)}");
+    agent->ExecuteCommandLine("sp {j-e3 (state <s> ^superstate <ss>) (<ss> ^world <w>) (<w> ^val 1) --> (<s> ^f3 1)}");
+    agent->ExecuteCommandLine("sp {j-res (state <s> ^superstate <ss> ^f1 1 ^f2 1 ^f3 1) --> (<ss> ^note merged-ok)}");
+    agent->RunSelf(3);
+    std::string jFull = agent->ExecuteCommandLine("print --justifications --full");
+    assertTrue_msg("Expected justification not found: " + jFull, jFull.find("^note merged-ok") != std::string::npos);
+    size_t firstWorld = jFull.find("^world W");
+    assertTrue_msg("Justification missing ^world condition: " + jFull, firstWorld != std::string::npos);
+    assertTrue_msg("Duplicate ^world conditions remained in justification: " + jFull,
+                   jFull.find("^world W", firstWorld + 8) == std::string::npos);
+    size_t firstVal = jFull.find("^val 1");
+    assertTrue_msg("Justification missing ^val 1 condition: " + jFull, firstVal != std::string::npos);
+    assertTrue_msg("Duplicate ^val 1 conditions remained in justification: " + jFull,
+                   jFull.find("^val 1", firstVal + 6) == std::string::npos);
+
+    // Nested S1 -> S2 (force-learn) -> S3 (justification) with multi-attribute `num`: distinct constant identities
+    // (<a>=5, <bb>=5) matching the SAME S1 ground WME (B1 ^num 5) in S3 must NOT merge in S3's justification, so
+    // S2's learned chunk generalizes (<b1> ^num <c1> ^num <c2>) when Episode 2 has (^ta 3 ^tb 7 ^num 3 ^num 7).
+    tearDown(false);
+    setUp();
+    agent->ExecuteCommandLine("chunk automatically-create-singletons off");
+    agent->ExecuteCommandLine("chunk only");
+    agent->ExecuteCommandLine("sp {n-init (state <s> ^superstate nil) --> (<s> ^ep 1 ^ta 5 ^tb 5 ^box <b>) (<b> ^num 5)}");
+    agent->ExecuteCommandLine("sp {n-propose-s1 (state <s> ^superstate nil ^ep 1 -^solved) --> (<s> ^operator <o> +) (<o> ^name solve-ep)}");
+    agent->ExecuteCommandLine("sp {n-s2-fl (state <s> ^superstate.operator.name solve-ep) --> (force-learn <s>) (<s> ^name eval-space)}");
+    agent->ExecuteCommandLine("sp {n-s2-ta (state <s> ^name eval-space ^superstate.ta <a>) --> (<s> ^ta <a>)}");
+    agent->ExecuteCommandLine("sp {n-s2-tb (state <s> ^name eval-space ^superstate.tb <bb>) --> (<s> ^tb <bb>)}");
+    agent->ExecuteCommandLine("sp {n-s2-propose (state <s> ^name eval-space ^ta ^tb -^sub-ok) --> (<s> ^operator <o> +) (<o> ^name check-box)}");
+    agent->ExecuteCommandLine("sp {n-s3-a (state <s> ^superstate <s2>) (<s2> ^name eval-space ^ta <x> ^superstate <s1>) "
+                              "(<s1> ^box <box>) (<box> ^num <x>) --> (<s> ^a-ok yes)}");
+    agent->ExecuteCommandLine("sp {n-s3-b (state <s> ^superstate <s2>) (<s2> ^name eval-space ^tb <y> ^superstate <s1>) "
+                              "(<s1> ^box <box>) (<box> ^num <y>) --> (<s> ^b-ok yes)}");
+    agent->ExecuteCommandLine("sp {n-s3-ret (state <s> ^a-ok yes ^b-ok yes ^superstate <s2>) --> (<s2> ^sub-ok yes)}");
+    agent->ExecuteCommandLine("sp {n-s2-return (state <s> ^name eval-space ^sub-ok yes ^superstate <s1>) --> (<s1> ^solved yes)}");
+    agent->RunSelf(5);
+    std::string s1Ep1 = agent->ExecuteCommandLine("print S1");
+    assertTrue_msg("Episode 1 did not solve via S2->S3: " + s1Ep1, s1Ep1.find("^solved yes") != std::string::npos);
+    std::string learnedChunks = agent->ExecuteCommandLine("print --chunks --full");
+    assertTrue_msg("No chunk learned from S2: " + learnedChunks, learnedChunks.find("sp {chunk") != std::string::npos);
+
+    // Episode 2: disable S3 rules; test whether the learned chunk generalizes when ^ta 3 and ^tb 7!
+    agent->ExecuteCommandLine("excise n-s3-a");
+    agent->ExecuteCommandLine("excise n-s3-b");
+    agent->ExecuteCommandLine("excise n-s3-ret");
+    agent->ExecuteCommandLine("excise n-s2-return");
+    agent->ExecuteCommandLine("excise n-init");
+    agent->ExecuteCommandLine("init-soar");
+    agent->ExecuteCommandLine("sp {n-init-ep2 (state <s> ^superstate nil) --> (<s> ^ep 1 ^ta 3 ^tb 7 ^box <b>) (<b> ^num 3 ^num 7)}");
+    agent->RunSelf(3);
+    std::string s1Ep2 = agent->ExecuteCommandLine("print S1");
+    assertTrue_msg("Learned chunk over-specialized <x> and <y> through S3 justification: " + s1Ep2 + "\nChunk:\n" + learnedChunks,
+                   s1Ep2.find("^solved yes") != std::string::npos);
 }
 

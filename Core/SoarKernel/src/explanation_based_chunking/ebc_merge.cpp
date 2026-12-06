@@ -7,6 +7,9 @@
 #include "test.h"
 #include "explanation_memory.h"
 
+#include <map>
+#include <tuple>
+
 void Explanation_Based_Chunker::clear_merge_map()
 {
     cond_merge_map->clear();
@@ -14,9 +17,21 @@ void Explanation_Based_Chunker::clear_merge_map()
 
 void Explanation_Based_Chunker::merge_values_in_conds(condition* pDestCond, condition* pSrcCond)
 {
-    copy_non_identical_tests(thisAgent, &(pDestCond->data.tests.id_test), pSrcCond->data.tests.id_test);
-    copy_non_identical_tests(thisAgent, &(pDestCond->data.tests.attr_test), pSrcCond->data.tests.attr_test);
-    copy_non_identical_tests(thisAgent, &(pDestCond->data.tests.value_test), pSrcCond->data.tests.value_test);
+    bool has_subgoal_result = false;
+    if ((m_rule_type == ebc_justification) && ebc_settings[SETTING_EBC_LEARNING_ON] && (m_goal_level > TOP_GOAL_LEVEL))
+    {
+        for (preference* r = m_results; r != NIL; r = r->next_result)
+        {
+            if (r->id->id->level > TOP_GOAL_LEVEL)
+            {
+                has_subgoal_result = true;
+                break;
+            }
+        }
+    }
+    copy_non_identical_tests(thisAgent, &(pDestCond->data.tests.id_test), pSrcCond->data.tests.id_test, has_subgoal_result);
+    copy_non_identical_tests(thisAgent, &(pDestCond->data.tests.attr_test), pSrcCond->data.tests.attr_test, has_subgoal_result);
+    copy_non_identical_tests(thisAgent, &(pDestCond->data.tests.value_test), pSrcCond->data.tests.value_test, has_subgoal_result);
     thisAgent->explanationMemory->increment_stat_merged_conditions();
 }
 
@@ -58,13 +73,42 @@ condition* Explanation_Based_Chunker::get_previously_seen_cond(condition* pCond)
 
 void Explanation_Based_Chunker::merge_conditions()
 {
+    bool preserve_substate_identities = false;
+    if ((m_rule_type == ebc_justification) && ebc_settings[SETTING_EBC_LEARNING_ON] && (m_goal_level > TOP_GOAL_LEVEL))
+    {
+        for (preference* r = m_results; r != NIL; r = r->next_result)
+        {
+            if (r->id->id->level > TOP_GOAL_LEVEL)
+            {
+                preserve_substate_identities = true;
+                break;
+            }
+        }
+    }
+
+    using CondMergeKey = std::tuple<Symbol*, uint64_t, Symbol*, uint64_t, Symbol*, uint64_t, bool>;
+    std::map<CondMergeKey, condition*> seen_conds;
+
     condition* found_cond, *next_cond, *last_cond = NULL;
     for (condition* cond = m_lhs; cond;)
     {
         next_cond = cond->next;
         if (cond->type == POSITIVE_CONDITION)
         {
-            found_cond = get_previously_seen_cond(cond);
+            test id_eq = cond->data.tests.id_test->eq_test;
+            test attr_eq = cond->data.tests.attr_test->eq_test;
+            test val_eq = cond->data.tests.value_test->eq_test;
+            CondMergeKey key(
+                id_eq->data.referent,
+                preserve_substate_identities ? id_eq->inst_identity : 0,
+                attr_eq->data.referent,
+                preserve_substate_identities ? attr_eq->inst_identity : 0,
+                val_eq->data.referent,
+                preserve_substate_identities ? val_eq->inst_identity : 0,
+                cond->test_for_acceptable_preference);
+
+            auto it = seen_conds.find(key);
+            found_cond = (it != seen_conds.end()) ? it->second : NULL;
             if (found_cond)
             {
                 merge_values_in_conds(found_cond, cond);
@@ -88,7 +132,7 @@ void Explanation_Based_Chunker::merge_conditions()
                      *    as a previously seen condition.  -- */
                     m_lhs = cond->next;
                     deallocate_condition(thisAgent, cond);
-                    if (m_lhs->next)
+                    if (m_lhs && m_lhs->next)
                     {
                         m_lhs->next->prev = m_lhs;
                     }
@@ -99,7 +143,7 @@ void Explanation_Based_Chunker::merge_conditions()
             }
             else
             {
-                (*cond_merge_map)[cond->data.tests.id_test->eq_test->data.referent][cond->data.tests.attr_test->eq_test->data.referent][cond->data.tests.value_test->eq_test->data.referent] = cond;
+                seen_conds.emplace(key, cond);
             }
         }
         else

@@ -576,7 +576,11 @@ bool tests_identical(test t1, test t2, bool considerIdentity)
             }
             if (considerIdentity)
             {
-                return (t1->identity->joined_identity == t2->identity->joined_identity);
+                if (t1->identity || t2->identity)
+                {
+                    return (t1->identity && t2->identity && (t1->identity->joined_identity == t2->identity->joined_identity));
+                }
+                return (t1->inst_identity == t2->inst_identity);
             }
             return true;
         }
@@ -1074,12 +1078,12 @@ void copy_non_identical_test(agent* thisAgent, test* t, test add_me, bool consid
     {
         if (target_test->type != CONJUNCTIVE_TEST)
         {
-            if (tests_identical(target_test, add_me)) return;
+            if (tests_identical(target_test, add_me, considerIdentity)) return;
         }
         else
         {
             for (c = target_test->data.conjunct_list; c != NIL; c = c->rest)
-                if (tests_identical(static_cast<test>(c->first), add_me)) return;
+                if (tests_identical(static_cast<test>(c->first), add_me, considerIdentity)) return;
         }
         add_test(thisAgent, t, copy_test(thisAgent, add_me), true);
     }
@@ -1102,13 +1106,13 @@ void copy_non_identical_tests(agent* thisAgent, test* t, test add_me, bool consi
 
     if (add_me->type != CONJUNCTIVE_TEST)
     {
-        copy_non_identical_test(thisAgent, t, add_me);
+        copy_non_identical_test(thisAgent, t, add_me, considerIdentity);
     }
     else
     {
         for (c = add_me->data.conjunct_list; c != NIL; c = c->rest)
         {
-            copy_non_identical_test(thisAgent, t, static_cast<test>(c->first));
+            copy_non_identical_test(thisAgent, t, static_cast<test>(c->first), considerIdentity);
         }
     }
 }
