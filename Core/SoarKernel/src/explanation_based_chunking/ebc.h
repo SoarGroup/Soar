@@ -28,6 +28,8 @@ void            set_test_identity(agent* thisAgent, test pTest, Identity* pIdent
 void            set_pref_identity(agent* thisAgent, preference* pPref, WME_Field pField, Identity* pIdentity);
 void            clear_test_identity(agent* thisAgent, test pTest);
 
+preference* resolve_live_bt_trace(agent* thisAgent, condition* cond);
+
 class Explanation_Based_Chunker
 {
         friend class Repair_Manager;

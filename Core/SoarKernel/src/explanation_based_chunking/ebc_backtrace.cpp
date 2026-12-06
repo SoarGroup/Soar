@@ -270,7 +270,7 @@ static inline bool pref_is_live_for_backtrace(preference* pref)
     return true;
 }
 
-static preference* resolve_live_bt_trace(agent* thisAgent, condition* cond)
+preference* resolve_live_bt_trace(agent* thisAgent, condition* cond)
 {
     preference* lTrace = cond->bt.trace;
     if (!lTrace || pref_is_live_for_backtrace(lTrace))
@@ -335,24 +335,6 @@ static preference* resolve_live_bt_trace(agent* thisAgent, condition* cond)
         {
             replacement = level_clone;
         }
-    }
-
-    if ((replacement != lTrace) && cond->inst)
-    {
-        #ifndef DO_TOP_LEVEL_COND_REF_CTS
-        if (cond->inst->match_goal_level > TOP_GOAL_LEVEL)
-        #endif
-        {
-            preference_add_ref(replacement);
-            cond->bt.trace = replacement;
-            preference_remove_ref(thisAgent, lTrace);
-        }
-        #ifndef DO_TOP_LEVEL_COND_REF_CTS
-        else
-        {
-            cond->bt.trace = replacement;
-        }
-        #endif
     }
 
     return replacement;

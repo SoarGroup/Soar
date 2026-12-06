@@ -91,7 +91,8 @@ void condition_record::init(agent* myAgent, condition* pCond, uint64_t pCondID, 
     parent_instantiation = NULL;
     cached_wme = pCond->bt.wme_;
 
-    if (pCond->bt.trace)
+    preference* lTrace = pCond->bt.trace ? resolve_live_bt_trace(thisAgent, pCond) : NULL;
+    if (lTrace)
     {
         if (isChunkInstantiation)
         {
@@ -99,13 +100,13 @@ void condition_record::init(agent* myAgent, condition* pCond, uint64_t pCondID, 
             my_instantiation = thisAgent->explanationMemory->get_instantiation(pCond->explain_inst);
             assert(my_instantiation);
 
-            cached_pref = pCond->bt.trace;
-            parent_instantiation = thisAgent->explanationMemory->get_instantiation(pCond->bt.trace->inst);
+            cached_pref = lTrace;
+            parent_instantiation = thisAgent->explanationMemory->get_instantiation(lTrace->inst);
         }
         else
         {
-            cached_pref = pCond->bt.trace;
-            parent_instantiation = thisAgent->explanationMemory->get_instantiation(pCond->bt.trace->inst);
+            cached_pref = lTrace;
+            parent_instantiation = thisAgent->explanationMemory->get_instantiation(lTrace->inst);
             my_instantiation = pInst;
         }
     } else {
@@ -161,11 +162,12 @@ void condition_record::update_condition(condition* pCond, instantiation_record* 
     {
         set_matched_wme_for_cond(pCond);
     }
-    cached_pref = pCond->bt.trace;
+    preference* lTrace = pCond->bt.trace ? resolve_live_bt_trace(thisAgent, pCond) : NULL;
+    cached_pref = lTrace;
     cached_wme = pCond->bt.wme_;
-    if (pCond->bt.trace)
+    if (lTrace)
     {
-        parent_instantiation = thisAgent->explanationMemory->get_instantiation(pCond->bt.trace->inst);
+        parent_instantiation = thisAgent->explanationMemory->get_instantiation(lTrace->inst);
     } else {
         parent_instantiation = NULL;
     }
