@@ -28,8 +28,6 @@ void            set_test_identity(agent* thisAgent, test pTest, Identity* pIdent
 void            set_pref_identity(agent* thisAgent, preference* pPref, WME_Field pField, Identity* pIdentity);
 void            clear_test_identity(agent* thisAgent, test pTest);
 
-preference* resolve_live_bt_trace(agent* thisAgent, condition* cond);
-
 class Explanation_Based_Chunker
 {
         friend class Repair_Manager;
@@ -69,6 +67,7 @@ class Explanation_Based_Chunker
         void        reset_identity_counter()        {identity_counter = 0; };
         bool        is_learning_chunk()             { return (m_inst != NULL); };
         goal_stack_level get_inst_match_level();
+        preference* get_resolved_bt_trace(condition* cond);
 
         /* identity generation functions */
         uint64_t get_or_create_inst_identity_for_sym(Symbol* orig_var);
@@ -263,11 +262,16 @@ class Explanation_Based_Chunker
         /* Dependency analysis methods */
         void perform_dependency_analysis();
         void add_to_grounds(condition* cond);
-        void add_to_locals(condition* cond);
+        void add_to_locals(condition* cond, instantiation* enclosing_o_inst = NULL);
         void trace_locals();
-        void backtrace_through_instantiation(preference* pPref, condition* trace_cond, uint64_t bt_depth, BTSourceType bt_type);
-        void backtrace_through_OSK(cons* pOSKPref, uint64_t lExplainDepth = 0);
+        preference* resolve_cond_bt_trace(condition* cond, instantiation* enclosing_o_inst);
+        void backtrace_through_instantiation(preference* pPref, condition* trace_cond, uint64_t bt_depth, BTSourceType bt_type, instantiation* enclosing_o_inst = NULL);
+        void backtrace_through_OSK(cons* pOSKPref, uint64_t lExplainDepth = 0, instantiation* enclosing_o_inst = NULL);
         void report_local_negation(condition* c);
+
+        std::unordered_map<condition*, preference*>         m_bt_resolved_traces;
+        std::vector<std::pair<condition*, instantiation*>>  m_locals_o_inst_stack;
+        std::unordered_map<instantiation*, uint64_t>        m_inst_bt_max_ceiling;
 
         /* Identity analysis and unification methods */
         void join_identities(Identity* lFromJoinSet, Identity* lToJoinSet);

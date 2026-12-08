@@ -39,6 +39,8 @@
 
 #include "kernel.h"
 
+#include <cstdint>
+
 #include "instantiation.h"
 #include "stl_typedefs.h"
 
@@ -116,6 +118,7 @@ typedef struct preference_struct
     bool                            on_goal_list;       /* is this pref on the list for its match goal */
     goal_stack_level                level;
     uint64_t                        reference_count;
+    uint64_t                        retracted_after_i_id;               /* inst_id watermark when retracted/queued for retraction, or UINT64_MAX while live */
     Symbol*                         id;
     Symbol*                         attr;
     Symbol*                         value;

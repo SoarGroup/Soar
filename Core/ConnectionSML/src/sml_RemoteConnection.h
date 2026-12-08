@@ -13,6 +13,7 @@
 #define SML_REMOTE_CONNECTION_H
 
 #include "sml_Connection.h"
+#include <unordered_map>
 
 namespace sock
 {
@@ -47,12 +48,10 @@ namespace sml
             /** We need to cache the responses to calls **/
             soarxml::ElementXML* m_pLastResponse ;
             
-            /** A list of messages we've received that have "ack" fields but have yet to match up to the commands which triggered them */
-            MessageList     m_ReceivedMessageList ;
+            /** Exact map of awaited message IDs -> received ack XML (NULL while still in flight) */
+            std::unordered_map<std::string, soarxml::ElementXML*> m_PendingResponses ;
             
-            enum            { kMaxListSize = 4096 } ;
-            
-            /** Ensures only one thread accesses the response list at a time **/
+            /** Ensures only one thread accesses the response map at a time **/
             soar_thread::Mutex  m_ListMutex ;
             
             /** Adds the message to the queue, taking ownership of it at the same time */
@@ -69,6 +68,8 @@ namespace sml
             
             virtual void SendMsg(soarxml::ElementXML* pMsg) ;
             virtual soarxml::ElementXML* GetResponseForID(char const* pID, bool wait) ;
+            virtual void BeginAwaitingResponse(char const* pID) ;
+            virtual void EndAwaitingResponse(char const* pID) ;
             virtual bool ReceiveMessages(bool allMessages) ;
             virtual void CloseConnection() ;
             virtual bool IsClosed() ;

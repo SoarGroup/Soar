@@ -95,6 +95,7 @@ slot* make_slot(agent* thisAgent, Symbol* id, Symbol* attr)
     s->impasse_type = NONE_IMPASSE_TYPE;
     s->impasse_id = NIL;
     s->acceptable_preference_wmes = NIL;
+    s->isa_module_slot = false;
     s->marked_for_possible_removal = false;
 
     s->wma_val_references = NIL;

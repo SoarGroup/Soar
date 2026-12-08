@@ -884,6 +884,26 @@ void MiscTests::testIdentifierAttrAndEBCDefects()
     assertTrue_msg("#5 StateNoChange naming missing: " + chunks, chunks.find("*StateNoChange*") != std::string::npos);
     assertTrue_msg("#8 deep-copy child not in chunk: " + chunks, chunks.find("^v 42") != std::string::npos);
 
+    // RHS function STI birth level invariant: empty (deep-copy <empty>) in attr/value positions and nested
+    // (from-st-xml ...) inside a substate construct all STIs at the enclosing goal level (>= TOP_GOAL_LEVEL)
+    // rather than NO_WME_LEVEL (0), so substate-local XML children are not misclassified as top-state grounds.
+    tearDown(false);
+    setUp();
+    agent->ExecuteCommandLine("excise --all");
+    agent->ExecuteCommandLine("chunk always");
+    agent->ExecuteCommandLine(
+        "sp {top*init (state <s> ^superstate nil) --> (<s> ^empty <e>)}\n"
+        "sp {sub*propose (state <s> ^superstate <ss> ^impasse no-change ^attribute state -^xml-root) (<ss> ^empty <e>) --> "
+        "(<s> ^operator <o> +) (<o> ^name build-rhs ^empty <e>)}\n"
+        "sp {sub*apply (state <s> ^operator <o>) (<o> ^name build-rhs ^empty <e>) --> "
+        "(<s> ^(deep-copy <e>) (deep-copy <e>) ^xml-root (from-st-xml |<pkg><inner><leaf>ok</leaf></inner></pkg>|))}\n"
+        "sp {sub*finish (state <s> ^xml-root.inner.leaf <val> ^<dyn-attr> <dyn-val> ^superstate <ss>) --> (<ss> ^rhs-level-ok <val>)}");
+    agent->RunSelf(5);
+    std::string rhsLevelS1 = agent->ExecuteCommandLine("print S1 -d 1");
+    assertTrue_msg("RHS function STI birth level failed for empty deep-copy / nested from-st-xml: " + rhsLevelS1,
+                   rhsLevelS1.find("^rhs-level-ok ok") != std::string::npos);
+    SoarHelper::init_check_to_find_refcount_leaks(agent);
+
     // #20: Top-level OSK preference on a substate returned as a result learns a justification, not a literal-ID chunk
     tearDown(false);
     setUp();
@@ -1138,6 +1158,86 @@ void MiscTests::testIdentifierAttrAndEBCDefects()
     std::string histChunk = agent->ExecuteCommandLine("print --chunks --full");
     assertTrue_msg("Historical support of removed local WME behind o-supported step was lost: " + histChunk,
                    histChunk.find("^req-color red") != std::string::npos);
+
+    // Causal monotonicity across o-support: if op1 creates o-supported ^step2 from ^temp-ok (backed by ^req-color red),
+    // and ^step2 itself re-asserts ^temp-ok while the initial elaboration retracts (so ^temp-ok never leaves WM!),
+    // backtracing op1 must NOT time-travel into the descendant ^step2 preference and drop ^req-color red.
+    tearDown(false);
+    setUp();
+    agent->ExecuteCommandLine("excise --all");
+    agent->ExecuteCommandLine("chunk always");
+    agent->ExecuteCommandLine("explain all on");
+    agent->ExecuteCommandLine(
+        "sp {top*init (state <s> ^superstate nil) --> (<s> ^req-color red)}\n"
+        "sp {top*propose*go (state <s> ^superstate nil ^req-color -^done) --> (<s> ^operator <o> +) (<o> ^name go)}\n"
+        "sp {sub*elab*temp1 (state <s> ^superstate <ss> -^step2) (<ss> ^req-color red) --> (<s> ^temp-ok true)}\n"
+        "sp {sub*elab*temp2 (state <s> ^step2 true) --> (<s> ^temp-ok true)}\n"
+        "sp {sub*propose*s1 (state <s> ^temp-ok true -^step2) --> (<s> ^operator <o> + >) (<o> ^name s1)}\n"
+        "sp {sub*apply*s1 (state <s> ^operator.name s1 ^temp-ok true) --> (<s> ^step2 true)}\n"
+        "sp {sub*propose*s2 (state <s> ^step2 true) --> (<s> ^operator <o> +) (<o> ^name s2)}\n"
+        "sp {sub*apply*s2 (state <s> ^operator.name s2 ^step2 true ^superstate <ss>) --> (<ss> ^done true)}");
+    agent->RunSelf(10);
+    std::string noCycleChunk = agent->ExecuteCommandLine("print --chunks --full");
+    assertTrue_msg("O-supported step time-traveled into descendant preference and dropped ^req-color red: " + noCycleChunk,
+                   noCycleChunk.find("^req-color red") != std::string::npos);
+
+    // Multi-hop historical o-support pinning: elab_mid survives while leaf support shifts from in1 -> in2 before s1 fires,
+    // and then in2's leaf support ALSO retracts after s1 fires. s1 must pin in2's preference at firing time without cycles.
+    tearDown(false);
+    setUp();
+    agent->ExecuteCommandLine("excise --all");
+    agent->ExecuteCommandLine("chunk always");
+    agent->ExecuteCommandLine(
+        "sp {top*init (state <s> ^superstate nil) --> (<s> ^in1 red ^in2 blue)}\n"
+        "sp {top*propose*go (state <s> ^superstate nil ^in2 -^done) --> (<s> ^operator <o> +) (<o> ^name go)}\n"
+        "sp {sub*elab*leaf1 (state <s> ^superstate.in1 red -^phase1) --> (<s> ^leaf true)}\n"
+        "sp {sub*elab*leaf2 (state <s> ^superstate.in2 blue -^step2) --> (<s> ^leaf true)}\n"
+        "sp {sub*elab*mid (state <s> ^leaf true) --> (<s> ^mid true)}\n"
+        "sp {sub*propose*p1 (state <s> ^mid true -^phase1) --> (<s> ^operator <o> + >) (<o> ^name p1)}\n"
+        "sp {sub*apply*p1 (state <s> ^operator.name p1) --> (<s> ^phase1 true)}\n"
+        "sp {sub*propose*s1 (state <s> ^phase1 true ^mid true -^step2) --> (<s> ^operator <o> + >) (<o> ^name s1)}\n"
+        "sp {sub*apply*s1 (state <s> ^operator.name s1 ^mid true) --> (<s> ^step2 true)}\n"
+        "sp {sub*propose*s2 (state <s> ^step2 true) --> (<s> ^operator <o> +) (<o> ^name s2)}\n"
+        "sp {sub*apply*s2 (state <s> ^operator.name s2 ^step2 true ^superstate <ss>) --> (<ss> ^done true)}");
+    agent->RunSelf(12);
+    std::string pinnedHistChunk = agent->ExecuteCommandLine("print --chunks --full");
+    assertTrue_msg("Multi-hop historical o-support failed to pin live leaf2 (^in2 blue): " + pinnedHistChunk,
+                   pinnedHistChunk.find("^in2 blue") != std::string::npos);
+
+    // Identity decoupling across retracted i-support (including shared local upstream identity!):
+    // src copies ^in1 <x> -> ^local-in1 <x>; keep and mid1 BOTH copy ^local-in1 <x>, while mid2 copies ^in2 <y>.
+    // When mid1 retracts while mid2 sustains (^mid 42), ready (which matched ^mid) must unify with ^in2, NOT stay fused to ^local-in1 / ^in1!
+    tearDown(false);
+    setUp();
+    agent->ExecuteCommandLine("excise --all");
+    agent->ExecuteCommandLine("chunk always");
+    agent->ExecuteCommandLine(
+        "sp {top*init (state <s> ^superstate nil) --> (<s> ^in1 42 ^in2 42)}\n"
+        "sp {top*propose*go (state <s> ^superstate nil ^in1 ^in2 -^sum) --> (<s> ^operator <o> +) (<o> ^name go)}\n"
+        "sp {sub*elab*src (state <s> ^superstate.in1 <x>) --> (<s> ^local-in1 <x>)}\n"
+        "sp {sub*elab*keep (state <s> ^local-in1 <x>) --> (<s> ^keep <x>)}\n"
+        "sp {sub*elab*mid1 (state <s> ^local-in1 <x> -^dropped1) --> (<s> ^mid <x>)}\n"
+        "sp {sub*elab*mid2 (state <s> ^superstate.in2 <y>) --> (<s> ^mid <y>)}\n"
+        "sp {sub*elab*ready (state <s> ^mid <m>) --> (<s> ^ready <m>)}\n"
+        "sp {sub*propose*drop (state <s> ^ready <m> -^dropped1) --> (<s> ^operator <o> + >) (<o> ^name drop)}\n"
+        "sp {sub*apply*drop (state <s> ^operator.name drop) --> (<s> ^dropped1 true)}\n"
+        "sp {sub*propose*fin (state <s> ^dropped1 true ^ready <m> ^keep <k>) --> (<s> ^operator <o> +) (<o> ^name fin)}\n"
+        "sp {sub*apply*fin (state <s> ^operator.name fin ^ready <m> ^keep <k> ^superstate <ss>) --> (<ss> ^sum (+ <m> <k>))}");
+    agent->RunSelf(10);
+    std::string splitIdChunk = agent->ExecuteCommandLine("print --chunks --full");
+    // Now run the learned chunk with learning off on distinct values (^in1 10 ^in2 20) -> must compute 30!
+    tearDown(false);
+    setUp();
+    agent->ExecuteCommandLine("excise --all");
+    agent->ExecuteCommandLine("chunk never");
+    agent->ExecuteCommandLine(
+        ("sp {top*init (state <s> ^superstate nil) --> (<s> ^in1 10 ^in2 20)}\n"
+         "sp {top*propose*go (state <s> ^superstate nil ^in1 ^in2 -^sum) --> (<s> ^operator <o> +) (<o> ^name go)}\n" +
+         splitIdChunk).c_str());
+    agent->RunSelf(5);
+    std::string splitIdS1 = agent->ExecuteCommandLine("print S1");
+    assertTrue_msg("Learned chunk falsely fused ^in1 and ^in2 identities (failed on 10 vs 20): " + splitIdChunk + "\nS1: " + splitIdS1,
+                   splitIdS1.find("^sum 30") != std::string::npos);
 }
 
 void MiscTests::testRLUpdateAndTemplateDefects()
@@ -1364,6 +1464,21 @@ void MiscTests::testSanitizerAndPushArchitecture()
     std::string s2_smem = agent->ExecuteCommandLine("print S2 -d 3");
     assertTrue_msg("#585 architectural ^command WME was lost on S2: " + s2_smem, s2_smem.find("^command C") != std::string::npos);
 
+    // Also verify rejected rogue preferences do NOT linger in s->all_preferences or materialize across transient
+    // remove_module_wme / add_module_wme transitions (such as EpMem ^present-id or SVS command ^status):
+    agent->ExecuteCommandLine(
+        "epmem --set trigger dc\n"
+        "sp {propose-ep-step (state <s> ^superstate nil -^ep-step) --> (<s> ^operator <o> +) (<o> ^name ep-step)}\n"
+        "sp {apply-ep-rogue (state <s> ^operator.name ep-step ^epmem <ep>) (<ep> ^present-id <pid>) --> "
+        "(<ep> ^present-id <pid> - ^present-id 999999) (<s> ^ep-step 1)}");
+    agent->RunSelf(2);
+    std::string e1_wmes = agent->ExecuteCommandLine("print E1 -d 1");
+    std::string e1_prefs = agent->ExecuteCommandLine("preferences E1 present-id --names");
+    assertTrue_msg("Rogue o-supported preference materialized on ^present-id across module WME update: " + e1_wmes,
+                   e1_wmes.find("999999") == std::string::npos && e1_wmes.find("^present-id") != std::string::npos);
+    assertTrue_msg("Rogue preference lingered in module slot preference list: " + e1_prefs,
+                   e1_prefs.find("apply-ep-rogue") == std::string::npos && e1_prefs.find("999999") == std::string::npos);
+
     // Common-cause siblings:
     // 1. smem --query repeated variable in cue (<q> ^left <same> ^right <same>) retains second cue slot
     tearDown(false);
@@ -1586,6 +1701,118 @@ void MiscTests::testSanitizerAndPushArchitecture()
     assertTrue_msg("remoteClient could not find async-agent", remoteAgent != nullptr);
     std::string echoRemote = remoteAgent->ExecuteCommandLine("print S1 -d 1");
     assertTrue_msg("Remote debugger-style print S1 failed: " + echoRemote, echoRemote.find("S1") != std::string::npos);
+
+    // Per-kernel m_pKernelMutex callback invariant:
+    // (a) While asyncKernel is mid-run inside an async callback, a separate RemoteConnection (remoteAgent)
+    //     cannot sneak a destructive command ("init-soar") in ahead of the active run.
+    // (b) While an optimized CreateKernelInCurrentThread(true) kernel is mid-run inside a remote print callback
+    //     (where KernelCallbackUnlockScope unlocks ONLY GetGlobalKernelMutex), a second thread calling DirectAddWME_*
+    //     on that same kernel is strictly blocked on m_pKernelMutex until the run finishes.
+    {
+        std::atomic<bool> inAsyncCb{false};
+        std::atomic<bool> remoteRanDuringCb{false};
+        int guardCbId = asyncAgent->RegisterForRunEvent(
+            sml::smlEVENT_BEFORE_INPUT_PHASE,
+            [](sml::smlRunEventId, void* pUserData, sml::Agent*, sml::smlPhase)
+            {
+                auto* flag = static_cast<std::atomic<bool>*>(pUserData);
+                flag->store(true);
+                sml::Sleep(0, 40);
+                flag->store(false);
+            },
+            &inAsyncCb);
+        std::thread remoteIntruder([&]()
+        {
+            while (!inAsyncCb.load()) { sml::Sleep(0, 1); }
+            remoteAgent->ExecuteCommandLine("echo intruder-after-run");
+            if (inAsyncCb.load())
+            {
+                remoteRanDuringCb.store(true);
+            }
+        });
+        asyncAgent->RunSelf(1);
+        remoteIntruder.join();
+        asyncAgent->UnregisterForRunEvent(guardCbId);
+        assertFalse_msg("RemoteConnection executed command mid-callback while asyncAgent was mid-run",
+                        remoteRanDuringCb.load());
+
+        sml::Kernel* optSyncKernel = sml::Kernel::CreateKernelInCurrentThread(true, 12347);
+        assertTrue_msg("Failed to create optSyncKernel on port 12347", optSyncKernel != nullptr && !optSyncKernel->HadError());
+        sml::Agent* optSyncAgent = optSyncKernel->CreateAgent("opt-sync-agent");
+
+        std::atomic<bool> inRemotePrintCb{false};
+        std::atomic<bool> directEnteredDuringCb{false};
+        std::atomic<bool> remoteSetupDone{false};
+        sml::Kernel* remoteOnSync = nullptr;
+        sml::Agent* remoteSyncAgent = nullptr;
+        int remPrintCb = -1;
+
+        std::thread remoteSetupThread([&]()
+        {
+            remoteOnSync = sml::Kernel::CreateRemoteConnection(true, "127.0.0.1", 12347);
+            if (remoteOnSync && !remoteOnSync->HadError())
+            {
+                remoteSyncAgent = remoteOnSync->GetAgent("opt-sync-agent");
+                if (remoteSyncAgent)
+                {
+                    remPrintCb = remoteSyncAgent->RegisterForPrintEvent(
+                        sml::smlEVENT_PRINT,
+                        [](sml::smlPrintEventId, void* pUserData, sml::Agent*, char const*)
+                        {
+                            auto* flag = static_cast<std::atomic<bool>*>(pUserData);
+                            flag->store(true);
+                            sml::Sleep(0, 40);
+                            flag->store(false);
+                        },
+                        &inRemotePrintCb,
+                        false);
+                }
+            }
+            remoteSetupDone.store(true);
+        });
+        while (!remoteSetupDone.load())
+        {
+            optSyncKernel->CheckForIncomingCommands();
+            sml::Sleep(0, 1);
+        }
+        remoteSetupThread.join();
+        assertTrue_msg("Failed to attach remoteOnSync to 12347", remoteOnSync != nullptr && !remoteOnSync->HadError() && remoteSyncAgent != nullptr);
+
+        optSyncAgent->ExecuteCommandLine("sp {emit-print (state <s> ^superstate nil) --> (write |hello-remote-cb|)}");
+
+        std::thread directIntruder([&]()
+        {
+            while (!inRemotePrintCb.load()) { sml::Sleep(0, 1); }
+            sml::WMElement* dw = optSyncAgent->GetInputLink()->CreateIntWME("race-check", 7);
+            if (inRemotePrintCb.load())
+            {
+                directEnteredDuringCb.store(true);
+            }
+            dw->DestroyWME();
+        });
+        optSyncKernel->RunAllAgents(1);
+        directIntruder.join();
+
+        std::atomic<bool> remoteTeardownDone{false};
+        std::thread remoteTeardownThread([&]()
+        {
+            remoteSyncAgent->UnregisterForPrintEvent(remPrintCb);
+            remoteOnSync->Shutdown();
+            delete remoteOnSync;
+            remoteTeardownDone.store(true);
+        });
+        while (!remoteTeardownDone.load())
+        {
+            optSyncKernel->CheckForIncomingCommands();
+            sml::Sleep(0, 1);
+        }
+        remoteTeardownThread.join();
+
+        optSyncKernel->Shutdown();
+        delete optSyncKernel;
+        assertFalse_msg("DirectAddWME entered KernelSML concurrently during remote print callback!",
+                        directEnteredDuringCb.load());
+    }
 
     // 16-agent (> old kMaxListSize=10) async SML stress with EpMem ON, concurrent client threads,
     // and DirectAddWME inside smlEVENT_BEFORE_INPUT_PHASE callback (verifying no m_pKernelMutex callback deadlock)

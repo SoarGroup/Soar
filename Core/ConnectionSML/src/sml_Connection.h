@@ -432,6 +432,9 @@ namespace sml
             *************************************************************/
             virtual soarxml::ElementXML* GetResponse(soarxml::ElementXML const* pMsg, bool wait = true) ;
             
+            virtual void BeginAwaitingResponse(char const* /*pID*/) {}
+            virtual void EndAwaitingResponse(char const* /*pID*/) {}
+            
             /*************************************************************
             * @brief Register a callback for a particular type of incoming message.
             *

@@ -2085,6 +2085,10 @@ void update_impasse_items(agent* thisAgent, Symbol* id, preference* items)
                     if (id->id->isa_goal)
                     {
                         /* Remove fake preference for goal item */
+                        if (w->preference->retracted_after_i_id == UINT64_MAX)
+                        {
+                            w->preference->retracted_after_i_id = thisAgent->explanationBasedChunker->get_instantiation_count();
+                        }
                         preference_remove_ref(thisAgent, w->preference);
                     }
 
@@ -2123,6 +2127,10 @@ void update_impasse_items(agent* thisAgent, Symbol* id, preference* items)
                 if (id->id->isa_goal)
                 {
                     /* Remove fake preference for goal item */
+                    if (cand->value->decider_wme->preference->retracted_after_i_id == UINT64_MAX)
+                    {
+                        cand->value->decider_wme->preference->retracted_after_i_id = thisAgent->explanationBasedChunker->get_instantiation_count();
+                    }
                     preference_remove_ref(thisAgent, cand->value->decider_wme->preference);
                 }
 
@@ -2156,30 +2164,10 @@ void decide_non_context_slot(agent* thisAgent, slot* s)
     wme* w, *next_w;
     preference* candidates, *cand, *pref;
 
-    for (w = s->wmes; w != NIL; w = w->next)
+    if (s->isa_module_slot)
     {
-        if (w->is_module_wme)
-        {
-            if (s->all_preferences != NIL)
-            {
-                std::string warn_msg;
-                if (s->all_preferences->inst && s->all_preferences->inst->prod_name)
-                {
-                    thisAgent->outputManager->sprinta_sf(thisAgent, warn_msg,
-                        "Warning: Production %y attempted to modify architectural module slot (%y ^%y); module WME (%y ^%y %y) is protected.\n",
-                        s->all_preferences->inst->prod_name, s->id, s->attr, w->id, w->attr, w->value);
-                }
-                else
-                {
-                    thisAgent->outputManager->sprinta_sf(thisAgent, warn_msg,
-                        "Warning: Attempted to modify architectural module slot (%y ^%y); module WME (%y ^%y %y) is protected.\n",
-                        s->id, s->attr, w->id, w->attr, w->value);
-                }
-                thisAgent->outputManager->printa(thisAgent, warn_msg.c_str());
-                xml_generate_warning(thisAgent, warn_msg.c_str());
-            }
-            return;
-        }
+        assert(s->all_preferences == NIL);
+        return;
     }
 
     candidates = run_non_context_preference_semantics(thisAgent, s);
@@ -2355,6 +2343,161 @@ void decide_non_context_slots(agent* thisAgent)
         s->changed = NIL;
         thisAgent->memoryManager->free_with_pool(MP_dl_cons, dc);
     }
+}
+
+bool preference_is_live_at(preference* pref, uint64_t max_inst_id)
+{
+    if (!pref)
+    {
+        return false;
+    }
+    if (pref->inst && (pref->inst->i_id > max_inst_id))
+    {
+        return false;
+    }
+    if (!pref->in_tm && (pref->retracted_after_i_id == UINT64_MAX) && pref->inst && (pref->inst->prod == NULL))
+    {
+        /* Architectural fake preference (e.g., impasse ^item WME) never enters TM */
+        return (pref->reference_count > 0);
+    }
+    if (max_inst_id == UINT64_MAX)
+    {
+        if (!pref->in_tm)
+        {
+            return false;
+        }
+        if (!pref->o_supported && pref->inst && pref->inst->prod &&
+            pref->inst->in_prod_instantiations && (pref->inst->rete_p_token == NIL))
+        {
+            return false;
+        }
+        return true;
+    }
+    return (max_inst_id <= pref->retracted_after_i_id);
+}
+
+preference* find_live_preference_for_wme(agent* thisAgent, wme* w, uint64_t max_inst_id, goal_stack_level target_level)
+{
+    if (!w)
+    {
+        return NIL;
+    }
+
+    auto resolve_for_level = [target_level](preference* p) -> preference*
+    {
+        if (p && (target_level > 0) && (p->level > target_level))
+        {
+            preference* clone = find_clone_for_level(p, target_level);
+            if (clone)
+            {
+                return clone;
+            }
+        }
+        return p;
+    };
+
+    if (w->preference && (w->preference->value == w->value) && preference_is_live_at(w->preference, max_inst_id))
+    {
+        return resolve_for_level(w->preference);
+    }
+
+    if (w->removed_from_wm)
+    {
+        return resolve_for_level(w->preference);
+    }
+
+    slot* s = (w->preference && w->preference->slot) ? w->preference->slot : find_slot(w->id, w->attr);
+    if (!s)
+    {
+        return resolve_for_level(w->preference);
+    }
+
+    preference* winner = NIL;
+    if (w->acceptable)
+    {
+        /* Mirrors do_acceptable_preference_wme_changes_for_slot */
+        for (preference* p = s->preferences[REQUIRE_PREFERENCE_TYPE]; p != NIL && !winner; p = p->next)
+        {
+            if ((p->value == w->value) && preference_is_live_at(p, max_inst_id))
+            {
+                winner = p;
+            }
+        }
+        for (preference* p = s->preferences[ACCEPTABLE_PREFERENCE_TYPE]; p != NIL && !winner; p = p->next)
+        {
+            if ((p->value == w->value) && preference_is_live_at(p, max_inst_id))
+            {
+                winner = p;
+            }
+        }
+    }
+    else if (s->isa_context_slot)
+    {
+        /* Mirrors run_preference_semantics for an installed context operator */
+        bool prohibited = false;
+        for (preference* rp = s->preferences[PROHIBIT_PREFERENCE_TYPE]; rp != NIL && !prohibited; rp = rp->next)
+        {
+            if ((rp->value == w->value) && preference_is_live_at(rp, max_inst_id))
+            {
+                prohibited = true;
+            }
+        }
+        if (!prohibited)
+        {
+            for (preference* p = s->preferences[REQUIRE_PREFERENCE_TYPE]; p != NIL && !winner; p = p->next)
+            {
+                if ((p->value == w->value) && preference_is_live_at(p, max_inst_id))
+                {
+                    winner = p;
+                }
+            }
+            if (!winner)
+            {
+                bool rejected = false;
+                for (preference* rp = s->preferences[REJECT_PREFERENCE_TYPE]; rp != NIL && !rejected; rp = rp->next)
+                {
+                    if ((rp->value == w->value) && preference_is_live_at(rp, max_inst_id))
+                    {
+                        rejected = true;
+                    }
+                }
+                if (!rejected)
+                {
+                    for (preference* p = s->preferences[ACCEPTABLE_PREFERENCE_TYPE]; p != NIL && !winner; p = p->next)
+                    {
+                        if ((p->value == w->value) && preference_is_live_at(p, max_inst_id))
+                        {
+                            winner = p;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    else
+    {
+        /* Mirrors run_non_context_preference_semantics */
+        bool rejected = false;
+        for (preference* rp = s->preferences[REJECT_PREFERENCE_TYPE]; rp != NIL && !rejected; rp = rp->next)
+        {
+            if ((rp->value == w->value) && preference_is_live_at(rp, max_inst_id))
+            {
+                rejected = true;
+            }
+        }
+        if (!rejected)
+        {
+            for (preference* p = s->preferences[ACCEPTABLE_PREFERENCE_TYPE]; p != NIL && !winner; p = p->next)
+            {
+                if ((p->value == w->value) && preference_is_live_at(p, max_inst_id))
+                {
+                    winner = p;
+                }
+            }
+        }
+    }
+
+    return winner ? resolve_for_level(winner) : resolve_for_level(w->preference);
 }
 
 /* ------------------------------------------------------------------
@@ -3195,10 +3338,17 @@ void assert_new_preferences(agent* thisAgent, preference_list& bufdeallo)
                     }
                     else
                     {
-                        // NLD: the preference was o-supported, at
-                        // the top state, and was asserting an acceptable
-                        // preference for a WME that was already
-                        // o-supported. hence unnecessary.
+                        // Rejected at TM entry (e.g. duplicate top-level o-pref or protected architectural module slot).
+                        // Splice out of any clone chain before deallocating so unasserted sibling clones are not freed early.
+                        if (pref->next_clone)
+                        {
+                            pref->next_clone->prev_clone = pref->prev_clone;
+                        }
+                        if (pref->prev_clone)
+                        {
+                            pref->prev_clone->next_clone = pref->next_clone;
+                        }
+                        pref->next_clone = pref->prev_clone = NIL;
 
                         preference_add_ref(pref);
                         preference_remove_ref(thisAgent, pref);

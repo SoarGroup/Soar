@@ -47,6 +47,7 @@ typedef struct slot_struct
     instantiation* instantiation_with_temp_OSK;     /* last operator proposal instantiation that had an OSK */
     Symbol* impasse_id;                             /* NIL if slot is not impassed */
     bool isa_context_slot;
+    bool isa_module_slot;                           /* true iff owned by an architectural module (add_module_wme) */
     byte impasse_type;
     bool marked_for_possible_removal;
     dl_cons* changed;   /* for non-context slots: points to the corresponding

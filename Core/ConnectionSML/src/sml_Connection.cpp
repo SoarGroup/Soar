@@ -493,6 +493,27 @@ bool Connection::SendMessageGetResponse(AnalyzeXML* pAnalysis, ElementXML* pMsg)
     // (This allows us to run a separate thread in clients polling for events even
     //  when the client is sleeping, but we don't want them both to be sending/receiving at the same time).
     soar_thread::Lock lock(&m_ClientMutex) ;
+
+    struct ResponseAwaitScope
+    {
+        Connection* m_pConn ;
+        std::string m_ID ;
+        ResponseAwaitScope(Connection* pConn, char const* pID)
+            : m_pConn(pConn), m_ID(pID ? pID : "")
+        {
+            if (!m_ID.empty())
+            {
+                m_pConn->BeginAwaitingResponse(m_ID.c_str()) ;
+            }
+        }
+        ~ResponseAwaitScope()
+        {
+            if (!m_ID.empty())
+            {
+                m_pConn->EndAwaitingResponse(m_ID.c_str()) ;
+            }
+        }
+    } awaitScope(this, pMsg ? pMsg->GetAttribute(sml_Names::kID) : NULL) ;
     
     // Send the command over.
     SendMsg(pMsg);

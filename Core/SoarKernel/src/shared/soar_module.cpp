@@ -45,6 +45,54 @@ namespace soar_module
     wme* add_module_wme(agent* thisAgent, Symbol* id, Symbol* attr, Symbol* value, bool isSingleton, bool isArchModule)
     {
         slot* my_slot = make_slot(thisAgent, id, attr);
+        if (isArchModule)
+        {
+            my_slot->isa_module_slot = true;
+            if (my_slot->all_preferences != NIL)
+            {
+                std::string warn_msg;
+                if (my_slot->all_preferences->inst && my_slot->all_preferences->inst->prod_name)
+                {
+                    thisAgent->outputManager->sprinta_sf(thisAgent, warn_msg,
+                        "Warning: Production %y attempted to modify architectural module slot (%y ^%y); purging rogue preferences.\n",
+                        my_slot->all_preferences->inst->prod_name, id, attr);
+                }
+                else
+                {
+                    thisAgent->outputManager->sprinta_sf(thisAgent, warn_msg,
+                        "Warning: Attempted to modify architectural module slot (%y ^%y); purging rogue preferences.\n",
+                        id, attr);
+                }
+                thisAgent->outputManager->printa(thisAgent, warn_msg.c_str());
+                xml_generate_warning(thisAgent, warn_msg.c_str());
+
+                while (my_slot->all_preferences != NIL)
+                {
+                    remove_preference_from_tm(thisAgent, my_slot->all_preferences);
+                }
+            }
+            for (wme* w_old = my_slot->wmes; w_old != NIL; )
+            {
+                wme* next_w = w_old->next;
+                if (!w_old->is_module_wme)
+                {
+                    remove_from_dll(my_slot->wmes, w_old, next, prev);
+                    if (w_old->gds && (w_old->gds->goal != NIL))
+                    {
+                        gds_invalid_so_remove_goal(thisAgent, w_old);
+                    }
+                    remove_wme_from_wm(thisAgent, w_old);
+                }
+                w_old = next_w;
+            }
+            if (!my_slot->isa_context_slot && my_slot->changed)
+            {
+                dl_cons* dc = my_slot->changed;
+                remove_from_dll(thisAgent->changed_slots, dc, next, prev);
+                thisAgent->memoryManager->free_with_pool(MP_dl_cons, dc);
+                my_slot->changed = NIL;
+            }
+        }
         wme* w = make_wme(thisAgent, id, attr, value, false);
         w->is_module_wme = isArchModule;
 
@@ -76,6 +124,11 @@ namespace soar_module
             }
 
             remove_wme_from_wm(thisAgent, w);
+
+            if (!my_slot->wmes && !my_slot->all_preferences)
+            {
+                mark_slot_for_possible_removal(thisAgent, my_slot);
+            }
         }
     }
 

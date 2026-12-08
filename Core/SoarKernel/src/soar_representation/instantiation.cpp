@@ -144,9 +144,9 @@ void set_bt_and_find_match_goal(instantiation* inst)
     for (cond = inst->top_of_instantiated_conditions; cond != NIL; cond = cond->next)
         if (cond->type == POSITIVE_CONDITION)
         {
-            cond->bt.level = cond->bt.wme_->id->id->level;
-            cond->bt.trace = cond->bt.wme_->preference;  // These are later changed to the correct clone for the level
             id = cond->bt.wme_->id;
+            cond->bt.level = id->id->level;
+            cond->bt.trace = find_live_preference_for_wme(id->id->thisAgent, cond->bt.wme_);
             if (id->id->isa_goal)
                 if (cond->bt.level > lowest_level_so_far)
                 {
@@ -340,7 +340,13 @@ Symbol* instantiate_rhs_value(agent* thisAgent, rhs_value rv,
         thisAgent->timers_cpu.start();
 #endif
 
+        const goal_stack_level saved_rhs_level = thisAgent->rhs_func_new_id_level;
+        thisAgent->rhs_func_new_id_level = (new_id_level >= TOP_GOAL_LEVEL) ? new_id_level :
+            ((thisAgent->active_level >= TOP_GOAL_LEVEL) ? thisAgent->active_level : TOP_GOAL_LEVEL);
+
         result = (*(rf->f))(thisAgent, arglist, rf->user_data);
+
+        thisAgent->rhs_func_new_id_level = saved_rhs_level;
 
         #ifndef NO_TIMING_STUFF  // restart the kernel timer
         thisAgent->timers_kernel.start();
@@ -373,9 +379,11 @@ preference* execute_action(agent* thisAgent, action* a, struct token_struct* tok
 
     bool_quadruple was_unbound_vars;
 
+    const goal_stack_level default_level = (thisAgent->active_level >= TOP_GOAL_LEVEL) ? thisAgent->active_level : TOP_GOAL_LEVEL;
+
     if (a->type == FUNCALL_ACTION)
     {
-        lValue = instantiate_rhs_value(thisAgent, a->value, -1, 'v', tok, w, was_unbound_vars.id);
+        lValue = instantiate_rhs_value(thisAgent, a->value, default_level, 'v', tok, w, was_unbound_vars.id);
         if (lValue)
         {
             thisAgent->symbolManager->symbol_remove_ref(&lValue);
@@ -389,7 +397,7 @@ preference* execute_action(agent* thisAgent, action* a, struct token_struct* tok
     uint64_t oid_id = 0, oid_attr = 0, oid_value = 0, oid_referent = 0;
     rhs_value f_id = 0, f_attr = 0, f_value = 0, f_referent = 0;
 
-    lId = instantiate_rhs_value(thisAgent, a->id, -1, 's', tok, w, was_unbound_vars.id);
+    lId = instantiate_rhs_value(thisAgent, a->id, default_level, 's', tok, w, was_unbound_vars.id);
     if (!lId)
     {
         goto abort_execute_action;
@@ -759,7 +767,8 @@ void finalize_instantiation(agent* thisAgent, instantiation* inst, bool need_to_
                         test lTest_attr = cond->data.tests.attr_test->eq_test;
                         test lTest_value = cond->data.tests.value_test->eq_test;
 
-                        if (cond->bt.trace->level == inst->match_goal_level)
+                        if ((cond->bt.trace->level == inst->match_goal_level) &&
+                            (cond->bt.trace->o_supported || (cond->bt.trace->slot && cond->bt.trace->slot->isa_context_slot)))
                         {
                             if (lTest_id->inst_identity)
                                 set_test_identity(thisAgent, lTest_id, thisAgent->explanationBasedChunker->get_or_add_identity(lTest_id->inst_identity, cond->bt.trace->identities.id, inst->match_goal));
@@ -822,6 +831,80 @@ void finalize_instantiation(agent* thisAgent, instantiation* inst, bool need_to_
         }
     }
     if (need_to_do_support_calculations) calculate_support_for_instantiation_preferences(thisAgent, inst, original_inst);
+
+    /* If this subgoal instantiation produces o-supported preferences, pin any upstream local
+     * i-support replacement preferences needed at inst->i_id so their proof cannot be lost if
+     * those replacements later retract before chunking. Every pinned edge satisfies
+     * live_pref->inst->i_id < inst->i_id (strict DAG: reference-count cycles are impossible). */
+    if (isSubGoalMatch)
+    {
+        bool has_o_support = false;
+        for (p = inst->preferences_generated; p != NIL; p = p->inst_next)
+        {
+            if (p->o_supported)
+            {
+                has_o_support = true;
+                break;
+            }
+        }
+        if (has_o_support)
+        {
+            std::vector<instantiation*> work;
+            for (cond = inst->top_of_instantiated_conditions; cond != NIL; cond = cond->next)
+            {
+                if ((cond->type == POSITIVE_CONDITION) && (cond->bt.level > TOP_GOAL_LEVEL) &&
+                    cond->bt.trace && !cond->bt.trace->o_supported && cond->bt.trace->inst &&
+                    (cond->bt.trace->inst->i_id < inst->i_id))
+                {
+                    work.push_back(cond->bt.trace->inst);
+                }
+            }
+            if (!work.empty())
+            {
+                std::vector<instantiation*> visited;
+                while (!work.empty())
+                {
+                    instantiation* cur = work.back();
+                    work.pop_back();
+                    bool seen = false;
+                    for (instantiation* v : visited)
+                    {
+                        if (v == cur) { seen = true; break; }
+                    }
+                    if (seen) continue;
+                    visited.push_back(cur);
+
+                    for (condition* c = cur->top_of_instantiated_conditions; c != NIL; c = c->next)
+                    {
+                        if ((c->type != POSITIVE_CONDITION) || (c->bt.level <= TOP_GOAL_LEVEL) || !c->bt.trace)
+                        {
+                            continue;
+                        }
+                        preference* eff = c->bt.trace;
+                        if (!preference_is_live_at(eff, inst->i_id))
+                        {
+                            preference* live = find_live_preference_for_wme(
+                                thisAgent, c->bt.wme_, inst->i_id, cur->match_goal_level);
+                            if (live && (live != c->bt.trace) && (!live->inst || (live->inst->i_id < inst->i_id)))
+                            {
+                                preference_add_ref(live);
+                                if (!inst->bt_trace_overrides)
+                                {
+                                    inst->bt_trace_overrides = new std::vector<std::pair<condition*, preference*>>();
+                                }
+                                inst->bt_trace_overrides->emplace_back(c, live);
+                                eff = live;
+                            }
+                        }
+                        if (eff && !eff->o_supported && eff->inst && (eff->inst->i_id < inst->i_id))
+                        {
+                            work.push_back(eff->inst);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 void add_pref_to_inst(agent* thisAgent, preference* pref, instantiation* inst)
@@ -868,7 +951,7 @@ void add_cond_to_arch_inst(agent* thisAgent, condition* &prev_cond, instantiatio
     cond->bt.wme_ = pWME;
     cond->bt.level = pWME->id->id->level;
     cond->test_for_acceptable_preference = pWME->acceptable;
-    if (addBTPref && pWME->preference) cond->bt.trace = pWME->preference;
+    if (addBTPref) cond->bt.trace = find_live_preference_for_wme(thisAgent, pWME);
 
     /* Add identity information */
     if (thisAgent->explanationBasedChunker->ebc_settings[SETTING_EBC_LEARNING_ON])
@@ -919,31 +1002,15 @@ void add_deep_copy_prefs_to_inst(agent* thisAgent, preference* pref, instantiati
 {
 
     deep_copy_wme* lNewDC_WME;
-    goal_stack_level glbDeepCopyWMELevel = 0;
     preference* lPref;
-
-    glbDeepCopyWMELevel = pref->id->id->level;
 
     for (auto it = thisAgent->WM->glbDeepCopyWMEs.begin();  it != thisAgent->WM->glbDeepCopyWMEs.end(); it++)
     {
         lNewDC_WME = *it;
 
-        /* Set the id levels.  Root and any re-visited STIs will already have it set */
-        if (lNewDC_WME->id->id->level == NO_WME_LEVEL)
-        {
-            lNewDC_WME->id->id->level = glbDeepCopyWMELevel;
-            lNewDC_WME->id->id->promotion_level = glbDeepCopyWMELevel;
-        }
-        if (lNewDC_WME->attr->is_sti() && lNewDC_WME->attr->id->level == NO_WME_LEVEL)
-        {
-            lNewDC_WME->attr->id->level = glbDeepCopyWMELevel;
-            lNewDC_WME->attr->id->promotion_level = glbDeepCopyWMELevel;
-        }
-        if (lNewDC_WME->value->is_sti() && lNewDC_WME->value->id->level == NO_WME_LEVEL)
-        {
-            lNewDC_WME->value->id->level = glbDeepCopyWMELevel;
-            lNewDC_WME->value->id->promotion_level = glbDeepCopyWMELevel;
-        }
+        assert(lNewDC_WME->id->id->level >= TOP_GOAL_LEVEL && lNewDC_WME->id->id->promotion_level >= TOP_GOAL_LEVEL);
+        assert(!lNewDC_WME->attr->is_sti() || (lNewDC_WME->attr->id->level >= TOP_GOAL_LEVEL && lNewDC_WME->attr->id->promotion_level >= TOP_GOAL_LEVEL));
+        assert(!lNewDC_WME->value->is_sti() || (lNewDC_WME->value->id->level >= TOP_GOAL_LEVEL && lNewDC_WME->value->id->promotion_level >= TOP_GOAL_LEVEL));
 
         /* Add a condition that tests the WME that the deep copied preference is based on */
         add_cond_to_arch_inst(thisAgent, inst->bottom_of_instantiated_conditions, inst, lNewDC_WME->deep_copied_wme);
@@ -1008,6 +1075,7 @@ void init_instantiation(agent* thisAgent, instantiation* &inst, Symbol* backup_n
     inst->OSK_prefs = NULL;
     inst->OSK_proposal_prefs = NULL;
     inst->OSK_proposal_slot = NULL;
+    inst->bt_trace_overrides = NULL;
 
     inst->explain_status = explain_unrecorded;
     inst->explain_depth = 0;
@@ -1090,7 +1158,7 @@ void create_instantiation(agent* thisAgent, production* prod, struct token_struc
         if (cond->type == POSITIVE_CONDITION)
         {
             cond->bt.level = cond->bt.wme_->id->id->level;
-            cond->bt.trace = cond->bt.wme_->preference;  // These are later changed to the correct clone for the level
+            cond->bt.trace = find_live_preference_for_wme(thisAgent, cond->bt.wme_);
         }
 
     bool isSubGoalMatch = (inst->match_goal_level > TOP_GOAL_LEVEL);
@@ -1150,11 +1218,11 @@ void create_instantiation(agent* thisAgent, production* prod, struct token_struc
         }
         if (pref)
         {
-            if (pref->value->is_sti() && pref->value->id->level == NO_WME_LEVEL)
-            {
-                pref->value->id->level = pref->id->id->level;
-                pref->value->id->promotion_level = pref->id->id->level;
-            }
+            assert(pref->id->id->level >= TOP_GOAL_LEVEL && pref->id->id->promotion_level >= TOP_GOAL_LEVEL);
+            assert(!pref->attr->is_sti() || (pref->attr->id->level >= TOP_GOAL_LEVEL && pref->attr->id->promotion_level >= TOP_GOAL_LEVEL));
+            assert(!pref->value->is_sti() || (pref->value->id->level >= TOP_GOAL_LEVEL && pref->value->id->promotion_level >= TOP_GOAL_LEVEL));
+            assert(!preference_is_binary(pref->type) || !pref->referent->is_sti() ||
+                   (pref->referent->id->level >= TOP_GOAL_LEVEL && pref->referent->id->promotion_level >= TOP_GOAL_LEVEL));
             add_pref_to_inst(thisAgent, pref, inst);
             if (!thisAgent->WM->glbDeepCopyWMEs.empty())
             {
@@ -1204,6 +1272,68 @@ void create_instantiation(agent* thisAgent, production* prod, struct token_struc
         /* Copy any operator selection knowledge preferences for conditions of this instantiation */
         thisAgent->explanationBasedChunker->copy_OSK(inst);
 
+        /* Also pin any stale i-support traces reachable through newly copied OSK preferences */
+        bool has_o_support = false;
+        for (pref = inst->preferences_generated; pref != NIL; pref = pref->inst_next)
+        {
+            if (pref->o_supported) { has_o_support = true; break; }
+        }
+        if (has_o_support && (inst->OSK_prefs || inst->OSK_proposal_prefs))
+        {
+            std::vector<instantiation*> work;
+            for (cons* c_osk = inst->OSK_prefs; c_osk != NIL; c_osk = c_osk->rest)
+            {
+                preference* op = static_cast<preference*>(c_osk->first);
+                if (op && !op->o_supported && op->inst && (op->inst->i_id < inst->i_id)) work.push_back(op->inst);
+            }
+            for (cons* c_osk = inst->OSK_proposal_prefs; c_osk != NIL; c_osk = c_osk->rest)
+            {
+                preference* op = static_cast<preference*>(c_osk->first);
+                if (op && !op->o_supported && op->inst && (op->inst->i_id < inst->i_id)) work.push_back(op->inst);
+            }
+            std::vector<instantiation*> visited;
+            while (!work.empty())
+            {
+                instantiation* cur = work.back();
+                work.pop_back();
+                bool seen = false;
+                for (instantiation* v : visited) { if (v == cur) { seen = true; break; } }
+                if (seen) continue;
+                visited.push_back(cur);
+                for (condition* c_up = cur->top_of_instantiated_conditions; c_up != NIL; c_up = c_up->next)
+                {
+                    if ((c_up->type != POSITIVE_CONDITION) || (c_up->bt.level <= TOP_GOAL_LEVEL) || !c_up->bt.trace) continue;
+                    preference* eff = c_up->bt.trace;
+                    if (!preference_is_live_at(eff, inst->i_id))
+                    {
+                        preference* live = find_live_preference_for_wme(thisAgent, c_up->bt.wme_, inst->i_id, cur->match_goal_level);
+                        if (live && (live != c_up->bt.trace) && (!live->inst || (live->inst->i_id < inst->i_id)))
+                        {
+                            bool already_pinned = false;
+                            if (inst->bt_trace_overrides)
+                            {
+                                for (const auto& kv : *inst->bt_trace_overrides)
+                                {
+                                    if (kv.first == c_up) { already_pinned = true; eff = kv.second; break; }
+                                }
+                            }
+                            if (!already_pinned)
+                            {
+                                preference_add_ref(live);
+                                if (!inst->bt_trace_overrides)
+                                {
+                                    inst->bt_trace_overrides = new std::vector<std::pair<condition*, preference*>>();
+                                }
+                                inst->bt_trace_overrides->emplace_back(c_up, live);
+                                eff = live;
+                            }
+                        }
+                    }
+                    if (eff && !eff->o_supported && eff->inst && (eff->inst->i_id < inst->i_id)) work.push_back(eff->inst);
+                }
+            }
+        }
+
         /* build chunks/justifications if necessary */
         thisAgent->explanationBasedChunker->set_learning_for_instantiation(inst);
         thisAgent->explanationBasedChunker->learn_rule_from_instance(inst, &(thisAgent->newly_created_instantiations));
@@ -1231,13 +1361,72 @@ void deallocate_instantiation(agent* thisAgent, instantiation*& inst)
         return;
     }
 
-    condition_list cond_stack;
+    preference_list pref_stack;
     inst_list l_instantiation_list;
     instantiation* lInst;
     char* lProdName;
 
     l_instantiation_list.push_back(inst);
     inst_list::iterator next_iter = l_instantiation_list.begin();
+
+    auto release_bt_pref_flat = [&](preference* lPref)
+    {
+        if (lPref->reference_count != 0)
+            lPref->reference_count--;
+        if (lPref->reference_count == 0)
+        {
+            /* possibly_deallocate_preference_and_clones() */
+            preference* clone;
+            preference* next;
+
+            for (clone = lPref->next_clone; clone != NIL; clone = clone->next_clone)
+                if (clone->reference_count) return;
+            for (clone = lPref->prev_clone; clone != NIL; clone = clone->prev_clone)
+                if (clone->reference_count) return;
+
+            clone = lPref->next_clone;
+            while (clone)
+            {
+                next = clone->next_clone;
+                deallocate_preference(thisAgent, clone);
+                clone = next;
+            }
+            clone = lPref->prev_clone;
+            while (clone)
+            {
+                next = clone->prev_clone;
+                deallocate_preference(thisAgent, clone);
+                clone = next;
+            }
+
+            /* ------------------------------
+             * deallocate_preference() part 1
+             * ------------------------------ */
+            if (lPref->in_tm)
+            {
+                remove_preference_from_tm(thisAgent, lPref);
+            }
+            if (lPref->on_goal_list)
+            {
+                remove_from_dll(lPref->inst->match_goal->id->preferences_from_goal, lPref, all_of_goal_next, all_of_goal_prev);
+                lPref->on_goal_list = false;
+            }
+
+            if (lPref->inst)
+            {
+                remove_from_dll(lPref->inst->preferences_generated, lPref, inst_next, inst_prev);
+
+                /* -----------------------------------
+                 * possibly_deallocate_instantiation()
+                 * ----------------------------------- */
+                if ((!lPref->inst->preferences_generated) && (!lPref->inst->in_ms))
+                {
+                    next_iter = l_instantiation_list.insert(next_iter, lPref->inst);
+                }
+            }
+            pref_stack.push_back(lPref);
+        }
+    };
 
     while (next_iter != l_instantiation_list.end())
     {
@@ -1276,83 +1465,36 @@ void deallocate_instantiation(agent* thisAgent, instantiation*& inst)
 
                 if (cond->bt.trace)
                 {
-                    preference* lPref = cond->bt.trace;
-                    /* -----------------------
-                     * preference_remove_ref()
-                     * ----------------------- */
                     #ifndef DO_TOP_LEVEL_COND_REF_CTS
                     if (lInst->match_goal_level > TOP_GOAL_LEVEL)
                     #endif
                     {
-                        if (lPref->reference_count != 0)
-                            lPref->reference_count--;
-                        if (lPref->reference_count == 0)
-                        {
-                            /* possibly_deallocate_preference_and_clones() */
-                            preference* clone;
-                            preference* next;
-                            bool has_active_clones = false;
-
-                            for (clone = lPref->next_clone; clone != NIL; clone = clone->next_clone)
-                                if (clone->reference_count) has_active_clones = true;
-                            if (has_active_clones) continue;
-                            for (clone = lPref->prev_clone; clone != NIL; clone = clone->prev_clone)
-                                if (clone->reference_count) has_active_clones = true;
-                            if (has_active_clones)
-                            {
-                                continue;
-                            }
-                            clone = lPref->next_clone;
-                            while (clone)
-                            {
-                                next = clone->next_clone;
-                                deallocate_preference(thisAgent, clone);
-                                clone = next;
-                            }
-                            clone = lPref->prev_clone;
-                            while (clone)
-                            {
-                                next = clone->prev_clone;
-                                deallocate_preference(thisAgent, clone);
-                                clone = next;
-                            }
-
-                            /* ------------------------------
-                             * deallocate_preference() part 1
-                             * ------------------------------ */
-                            if (lPref->in_tm)
-                            {
-                                remove_preference_from_tm(thisAgent, lPref);
-                            }
-                            if (lPref->on_goal_list)
-                            {
-                                remove_from_dll(lPref->inst->match_goal->id->preferences_from_goal, lPref, all_of_goal_next, all_of_goal_prev);
-                                lPref->on_goal_list = false;
-                            }
-
-                            remove_from_dll(lPref->inst->preferences_generated, lPref, inst_next, inst_prev);
-
-                            /* -----------------------------------
-                             * possibly_deallocate_instantiation()
-                             * ----------------------------------- */
-                            if ((!lPref->inst->preferences_generated) && (!lPref->inst->in_ms))
-                            {
-                                next_iter = l_instantiation_list.insert(next_iter, lPref->inst);
-                            }
-                            cond_stack.push_back(cond);
-                        }
+                        release_bt_pref_flat(cond->bt.trace);
                     }
                 }
             }
         }
+
+        if (lInst->bt_trace_overrides)
+        {
+            for (const auto& kv : *lInst->bt_trace_overrides)
+            {
+                if (kv.second)
+                {
+                    release_bt_pref_flat(kv.second);
+                }
+            }
+            delete lInst->bt_trace_overrides;
+            lInst->bt_trace_overrides = NULL;
+        }
     }
 
-    while (!cond_stack.empty())
+    while (!pref_stack.empty())
     {
-        condition* temp = cond_stack.back();
-        cond_stack.pop_back();
+        preference* temp = pref_stack.back();
+        pref_stack.pop_back();
 
-        deallocate_preference_contents(thisAgent, temp->bt.trace, true);
+        deallocate_preference_contents(thisAgent, temp, true);
     }
 
     // free instantiations in the reverse order

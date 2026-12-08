@@ -80,6 +80,7 @@ void init_soar_agent(agent* thisAgent)
 {
 
     thisAgent->rhs_functions = NIL;
+    thisAgent->rhs_func_new_id_level = TOP_GOAL_LEVEL;
 
     /* --- initialize everything --- */
     init_production_utilities(thisAgent);

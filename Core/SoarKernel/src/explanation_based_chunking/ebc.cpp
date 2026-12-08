@@ -299,6 +299,9 @@ void Explanation_Based_Chunker::clear_data()
     clear_merge_map();
     clear_symbol_identity_map();
     clear_id_to_identity_map();
+    m_bt_resolved_traces.clear();
+    m_locals_o_inst_stack.clear();
+    m_inst_bt_max_ceiling.clear();
 }
 
 goal_stack_level Explanation_Based_Chunker::get_inst_match_level()

@@ -27,6 +27,7 @@
 #include "xml.h"
 
 #include <cassert>
+#include <mutex>
 #include <sstream>
 #include <stdlib.h>
 
@@ -5972,6 +5973,13 @@ void p_node_left_addition(agent* thisAgent, rete_node* node, token* tok, wme* w)
         msc->inst->rete_token = tok;
         msc->inst->rete_wme = w;
         link_inst_to_p_token(msc->inst, New);
+        for (preference* pref = msc->inst->preferences_generated; pref != NIL; pref = pref->inst_next)
+        {
+            if (pref->in_tm)
+            {
+                pref->retracted_after_i_id = UINT64_MAX;
+            }
+        }
         remove_from_dll(node->b.p.tentative_retractions, msc, next_of_node, prev_of_node);
         remove_from_dll(thisAgent->ms_retractions, msc, next, prev);
         if (msc->goal)
@@ -6390,6 +6398,15 @@ void p_node_left_removal(agent* thisAgent, rete_node* node, token* p_tok)
             inst->in_ms = false;
             activation_exit_sanity_check();
             return;
+        }
+
+        const uint64_t retract_i_id = thisAgent->explanationBasedChunker->get_instantiation_count();
+        for (preference* pref = inst->preferences_generated; pref != NIL; pref = pref->inst_next)
+        {
+            if (!pref->o_supported && pref->in_tm && (pref->retracted_after_i_id == UINT64_MAX))
+            {
+                pref->retracted_after_i_id = retract_i_id;
+            }
         }
 
         /* --- add that instantiation to tentative_retractions --- */
@@ -9625,18 +9642,12 @@ void init_rete(agent* thisAgent)
     thisAgent->rhs_variable_bindings = (Symbol**)
                                        thisAgent->memoryManager->allocate_memory_and_zerofill(sizeof(Symbol*), MISCELLANEOUS_MEM_USAGE);
 
-    /* This is still not thread-safe. -AJC (8/9/02) */
-    static bool bInit = false;
-    if (bInit)
+    static std::once_flag s_ReteDispatchInitFlag;
+    std::call_once(s_ReteDispatchInitFlag, [thisAgent]()
     {
-        return;
-    }
-
-    bInit = true;
-
-    init_bnode_type_names(thisAgent);
-
-    init_left_and_right_addition_routines();
+        init_bnode_type_names(thisAgent);
+        init_left_and_right_addition_routines();
+    });
 
     //
     // rete_test_routines is now statically initialized.

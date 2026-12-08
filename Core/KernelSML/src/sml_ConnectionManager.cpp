@@ -34,6 +34,8 @@ static void WakeConnectionManagerCallback(void* pWakeData)
 
 ConnectionManager::ConnectionManager(int port, KernelSML* pKernel)
 {
+    m_pKernel = pKernel ;
+    m_PendingAfterConnectionEvents.store(0) ;
     m_WakeupSocket = NO_CONNECTION ;
     m_WakeupPending.store(false) ;
     memset(&m_WakeupAddr, 0, sizeof(m_WakeupAddr)) ;
@@ -269,6 +271,10 @@ void ConnectionManager::AddConnection(Connection* pConnection)
     pConnection->SetWakeCallback(&WakeConnectionManagerCallback, this) ;
     
     m_Connections.push_back(pConnection) ;
+    if (pConnection && pConnection->IsRemoteConnection())
+    {
+        m_PendingAfterConnectionEvents.fetch_add(1) ;
+    }
     SignalIncomingData() ;
 }
 
@@ -329,6 +335,17 @@ bool ConnectionManager::ReceiveAllMessages()
 {
     int index = 0 ;
     bool receivedOneMessage = false ;
+    
+    int pendingConnects = m_PendingAfterConnectionEvents.exchange(0) ;
+    if (pendingConnects > 0 && m_pKernel)
+    {
+        KernelExecutionLock lock(m_pKernel) ;
+        for (int c = 0; c < pendingConnects; ++c)
+        {
+            m_pKernel->FireSystemEvent(smlEVENT_AFTER_CONNECTION) ;
+        }
+        receivedOneMessage = true ;
+    }
     
     // We need to search this list of connections and call each in turn.
     // But we also want to allow the listener thread to add new connections while we're doing this.

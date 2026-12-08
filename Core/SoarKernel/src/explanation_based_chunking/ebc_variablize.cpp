@@ -155,14 +155,13 @@ test Explanation_Based_Chunker::get_any_positive_id_eq_test()
         if ((c->type == POSITIVE_CONDITION) && c->data.tests.id_test && c->data.tests.id_test->eq_test)
         {
             test eq = c->data.tests.id_test->eq_test;
-            if (!fallback) fallback = eq;
-            if (eq->data.referent && eq->data.referent->is_variable() &&
-                eq->data.referent->var->instantiated_sym &&
-                eq->data.referent->var->instantiated_sym->is_state())
+            if (!eq->data.referent || !eq->data.referent->is_variable())
             {
-                return eq;
+                continue;
             }
-            if (eq->data.referent && eq->data.referent->is_state())
+            if (!fallback) fallback = eq;
+            if (eq->data.referent->var->instantiated_sym &&
+                eq->data.referent->var->instantiated_sym->is_state())
             {
                 return eq;
             }

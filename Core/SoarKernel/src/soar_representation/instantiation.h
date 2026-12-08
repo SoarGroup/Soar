@@ -11,6 +11,9 @@
 #include "kernel.h"
 #include "stl_typedefs.h"
 
+#include <utility>
+#include <vector>
+
 typedef struct pi_struct
 {
     struct pi_struct* next, *prev;
@@ -40,6 +43,7 @@ typedef struct instantiation_struct
     cons*                           OSK_prefs;              /* list of OSK prefs to backtrace through */
     cons*                           OSK_proposal_prefs;     /* OSK prefs that temporarily exist for a proposal while operator is selected */
     slot*                           OSK_proposal_slot;
+    std::vector<std::pair<condition*, preference*>>* bt_trace_overrides; /* pinned live i-support traces captured when an o-supported inst fires */
 
     bool                            tested_quiescence;
     bool                            tested_local_negation;

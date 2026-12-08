@@ -1013,6 +1013,15 @@ void Explanation_Based_Chunker::clean_up (uint64_t pClean_up_id, soar_timer* pTi
     thisAgent->explanationMemory->end_chunk_record();
     if (m_chunk_inst)
     {
+        if (m_chunk_inst->bt_trace_overrides)
+        {
+            for (const auto& kv : *m_chunk_inst->bt_trace_overrides)
+            {
+                if (kv.second) preference_remove_ref(thisAgent, kv.second);
+            }
+            delete m_chunk_inst->bt_trace_overrides;
+            m_chunk_inst->bt_trace_overrides = NULL;
+        }
         unlink_inst_from_p_token(m_chunk_inst);
         m_chunk_inst->in_prod_instantiations = false;
         thisAgent->memoryManager->free_with_pool(MP_instantiation, m_chunk_inst);
@@ -1038,6 +1047,9 @@ void Explanation_Based_Chunker::clean_up (uint64_t pClean_up_id, soar_timer* pTi
 
     clear_symbol_identity_map();
     clear_sti_variablization_map();
+    m_bt_resolved_traces.clear();
+    m_locals_o_inst_stack.clear();
+    m_inst_bt_max_ceiling.clear();
     if (ebc_settings[SETTING_EBC_LEARNING_ON])
     {
         clear_id_to_identity_map();

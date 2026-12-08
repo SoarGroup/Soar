@@ -47,8 +47,13 @@ static soar_thread::Mutex* GetGlobalKernelMutex()
 
 static thread_local int s_GlobalKernelLockDepth = 0 ;
 
-KernelExecutionLock::KernelExecutionLock(KernelSML* /*pKernel*/)
+KernelExecutionLock::KernelExecutionLock(KernelSML* pKernel)
+    : m_pKernelMutex(pKernel ? pKernel->GetKernelMutex() : NULL)
 {
+    if (m_pKernelMutex)
+    {
+        m_pKernelMutex->Lock() ;
+    }
     GetGlobalKernelMutex()->Lock() ;
     ++s_GlobalKernelLockDepth ;
 }
@@ -58,12 +63,20 @@ KernelExecutionLock::~KernelExecutionLock()
     assert(s_GlobalKernelLockDepth > 0) ;
     --s_GlobalKernelLockDepth ;
     GetGlobalKernelMutex()->Unlock() ;
+    if (m_pKernelMutex)
+    {
+        m_pKernelMutex->Unlock() ;
+    }
 }
 
 KernelCallbackUnlockScope::KernelCallbackUnlockScope(Connection* pConnection)
     : m_SavedDepth(0)
 {
-    if (pConnection && (pConnection->IsAsynchronous() || pConnection->IsRemoteConnection()) && s_GlobalKernelLockDepth > 0)
+    /* Release ONLY the process-wide singleton mutex across client callbacks while
+     * keeping this KernelSML's own m_pKernelMutex continuously locked on the
+     * executing kernel thread. No other connection or thread can enter this
+     * KernelSML mid-phase, and lock acquisition order remains strictly K_i -> Global. */
+    if (pConnection && s_GlobalKernelLockDepth > 0)
     {
         m_SavedDepth = s_GlobalKernelLockDepth ;
         s_GlobalKernelLockDepth = 0 ;
@@ -182,7 +195,9 @@ KernelSML::~KernelSML()
     {
         KernelExecutionLock lock(this) ;
 
-        DeleteAllAgents(true) ;
+        // ListenerThread and ReceiverThread have already joined in Shutdown(),
+        // so synchronous destruction cannot race or defer.
+        DeleteAllAgents(false) ;
 
         m_SystemListener.Clear();
         m_AgentListener.Clear();
@@ -354,9 +369,11 @@ void KernelSML::AddConnection(Connection* pConnection)
 {
     m_pConnectionManager->AddConnection(pConnection) ;
 
-    // Notify listeners that we have a new connection.
-    KernelExecutionLock lock(this) ;
-    this->FireSystemEvent(smlEVENT_AFTER_CONNECTION) ;
+    if (!pConnection || !pConnection->IsRemoteConnection())
+    {
+        KernelExecutionLock lock(this) ;
+        this->FireSystemEvent(smlEVENT_AFTER_CONNECTION) ;
+    }
 }
 
 /*************************************************************

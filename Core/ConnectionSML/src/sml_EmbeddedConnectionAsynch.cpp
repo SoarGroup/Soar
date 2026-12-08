@@ -32,11 +32,11 @@ using namespace soarxml ;
 
 EmbeddedConnectionAsynch::~EmbeddedConnectionAsynch()
 {
-    for (MessageListIter iter = m_ReceivedMessageList.begin() ; iter != m_ReceivedMessageList.end() ; iter++)
+    for (auto& kv : m_PendingResponses)
     {
-        ElementXML* xml = (*iter) ;
-        delete xml ;
+        delete kv.second ;
     }
+    m_PendingResponses.clear() ;
 }
 
 /*************************************************************
@@ -97,6 +97,34 @@ void EmbeddedConnectionAsynch::SendMsg(ElementXML* pMsg)
 *        expected order.  This can only happen when multiple threads
 *        submit commands.
 *************************************************************/
+void EmbeddedConnectionAsynch::BeginAwaitingResponse(char const* pID)
+{
+    if (!pID)
+    {
+        return ;
+    }
+    soar_thread::Lock lock(&m_ListMutex) ;
+    if (m_PendingResponses.find(pID) == m_PendingResponses.end())
+    {
+        m_PendingResponses[pID] = NULL ;
+    }
+}
+
+void EmbeddedConnectionAsynch::EndAwaitingResponse(char const* pID)
+{
+    if (!pID)
+    {
+        return ;
+    }
+    soar_thread::Lock lock(&m_ListMutex) ;
+    auto iter = m_PendingResponses.find(pID) ;
+    if (iter != m_PendingResponses.end())
+    {
+        delete iter->second ;
+        m_PendingResponses.erase(iter) ;
+    }
+}
+
 void EmbeddedConnectionAsynch::AddResponseToList(ElementXML* pResponse)
 {
     if (pResponse == NULL)
@@ -104,10 +132,7 @@ void EmbeddedConnectionAsynch::AddResponseToList(ElementXML* pResponse)
         return ;
     }
     
-    // If this message isn't a response to a command we don't need to keep it
-    // because we will never need to retrieve it.
     const char* pAckID = pResponse->GetAttribute(sml_Names::kAck) ;
-    
     if (!pAckID)
     {
         delete pResponse ;
@@ -115,62 +140,44 @@ void EmbeddedConnectionAsynch::AddResponseToList(ElementXML* pResponse)
     }
     
     soar_thread::Lock lock(&m_ListMutex) ;
-    
-    m_ReceivedMessageList.push_front(pResponse) ;
+    auto iter = m_PendingResponses.find(pAckID) ;
+    if (iter == m_PendingResponses.end())
+    {
+        // Un-awaited response: drop immediately so un-awaited acks never accumulate.
+        delete pResponse ;
+        return ;
+    }
     
     if (m_bTraceCommunications)
     {
-        sml::PrintDebugFormat("!! Adding ack for id %s to the pending message list", pAckID) ;
+        sml::PrintDebugFormat("!! Storing ack for awaited id %s", pAckID) ;
     }
-    
-    // We keep the received message list from growing indefinitely.  This is because
-    // a client may send a command and choose not to listen for the response.
-    // (I don't believe this happens today, but it is allowed by the API).
-    // In that case the message would remain on this list forever and if we allowed it
-    // to grow over time we could be searching an ever increasingly large list of dead messages
-    // that will never be retrieved.  I believe (but haven't conclusively proved to my satisfaction yet)
-    // that we will never have more messages pending here, for which the client is interested in the
-    // response, than there are threads sending commands, so a small max list size should be fine.
-    while (m_ReceivedMessageList.size() > kMaxListSize)
-    {
-        if (m_bTraceCommunications)
-        {
-            sml::PrintDebugFormat("Had to clean a message from the pending message list") ;
-        }
-        
-        ElementXML* pLast = m_ReceivedMessageList.back() ;
-        delete pLast ;
-        m_ReceivedMessageList.pop_back() ;
-    }
+    delete iter->second ;
+    iter->second = pResponse ;
 }
 
 /*************************************************************
-* @brief    Searches the list of responses to see if there's already
-*           been a response generated for this particular message ID.
-*
-* The list of messages has a fixed maximum size, so this lookup is
-* a constant time operation.  If the client is only issuing
-* calls on a single thread, the list will always be empty.
+* @brief    Searches the map of awaited responses to see if a response
+*           has already arrived for this particular message ID.
 *************************************************************/
 ElementXML* EmbeddedConnectionAsynch::IsResponseInList(char const* pID)
 {
-    soar_thread::Lock lock(&m_ListMutex) ;
-    
-    for (MessageListIter iter = m_ReceivedMessageList.begin() ; iter != m_ReceivedMessageList.end() ; iter++)
+    if (!pID)
     {
-        ElementXML* pXML = (*iter) ;
-        if (DoesResponseMatch(pXML, pID))
-        {
-            if (m_bTraceCommunications)
-            {
-                sml::PrintDebugFormat("Found match for %s in pending message list", pID) ;
-            }
-            
-            m_ReceivedMessageList.erase(iter) ;
-            return pXML ;
-        }
+        return NULL ;
     }
-    
+    soar_thread::Lock lock(&m_ListMutex) ;
+    auto iter = m_PendingResponses.find(pID) ;
+    if (iter != m_PendingResponses.end() && iter->second != NULL)
+    {
+        if (m_bTraceCommunications)
+        {
+            sml::PrintDebugFormat("Found match for %s in pending responses", pID) ;
+        }
+        ElementXML* pXML = iter->second ;
+        iter->second = NULL ;
+        return pXML ;
+    }
     return NULL ;
 }
 

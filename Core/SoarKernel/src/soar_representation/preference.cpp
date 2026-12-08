@@ -14,8 +14,42 @@
 #include "symbol.h"
 #include "working_memory.h"
 #include "working_memory_activation.h"
+#include "xml.h"
 
 #include <stdlib.h>
+
+static void warn_protected_module_slot(agent* thisAgent, slot* s, preference* pref)
+{
+    std::string warn_msg;
+    wme* mod_w = s->wmes;
+    while (mod_w && !mod_w->is_module_wme)
+    {
+        mod_w = mod_w->next;
+    }
+    if (pref && pref->inst && pref->inst->prod_name)
+    {
+        if (mod_w)
+        {
+            thisAgent->outputManager->sprinta_sf(thisAgent, warn_msg,
+                "Warning: Production %y attempted to modify architectural module slot (%y ^%y); module WME (%y ^%y %y) is protected.\n",
+                pref->inst->prod_name, s->id, s->attr, mod_w->id, mod_w->attr, mod_w->value);
+        }
+        else
+        {
+            thisAgent->outputManager->sprinta_sf(thisAgent, warn_msg,
+                "Warning: Production %y attempted to modify architectural module slot (%y ^%y); slot is protected.\n",
+                pref->inst->prod_name, s->id, s->attr);
+        }
+    }
+    else
+    {
+        thisAgent->outputManager->sprinta_sf(thisAgent, warn_msg,
+            "Warning: Attempted to modify architectural module slot (%y ^%y); slot is protected.\n",
+            s->id, s->attr);
+    }
+    thisAgent->outputManager->printa(thisAgent, warn_msg.c_str());
+    xml_generate_warning(thisAgent, warn_msg.c_str());
+}
 
 /* -------------------------------------------------------------------
    Make_preference() creates a new preference structure of the given type
@@ -36,6 +70,7 @@ preference* make_preference(agent* thisAgent, PreferenceType type,
     p->o_supported = false;
     p->on_goal_list = false;
     p->reference_count = 0;
+    p->retracted_after_i_id = UINT64_MAX;
     p->id = id;
     p->attr = attr;
     p->value = value;
@@ -87,6 +122,7 @@ preference* shallow_copy_preference(agent* thisAgent, preference* pPref)
     p->in_tm = false;
     p->on_goal_list = false;
     p->reference_count = 0;
+    p->retracted_after_i_id = pPref->retracted_after_i_id;
     p->slot = NIL;
     p->total_preferences_for_candidate = 0;
     p->rl_contribution = false;
@@ -291,6 +327,16 @@ bool add_preference_to_tm(agent* thisAgent, preference* pref)
     slot* s = make_slot(thisAgent, pref->id, pref->attr);
     preference* p2;
 
+    if (s->isa_module_slot)
+    {
+        warn_protected_module_slot(thisAgent, s, pref);
+        if (!s->wmes && !s->all_preferences)
+        {
+            mark_slot_for_possible_removal(thisAgent, s);
+        }
+        return false;
+    }
+
     if (!thisAgent->Decider->settings[DECIDER_KEEP_TOP_OPREFS] && (pref->inst->match_goal == thisAgent->top_state) && pref->o_supported && !s->isa_context_slot && (pref->type == ACCEPTABLE_PREFERENCE_TYPE) )
     {
         /* We could potentially cache a list of all o-supported values in the slot so that we don't have to iterate
@@ -383,6 +429,7 @@ bool add_preference_to_tm(agent* thisAgent, preference* pref)
     assert(!pref->next || pref->next->inst->match_goal_level >= pref_level);
 
     pref->in_tm = true;
+    pref->retracted_after_i_id = UINT64_MAX;
     preference_add_ref(pref);
 
     /* If the slot is unchanged but has some references laying around, we clear them
@@ -487,6 +534,10 @@ void remove_preference_from_tm(agent* thisAgent, preference* pref)
     remove_from_dll(s->preferences[pref->type], pref, next, prev);
 
     /*  other miscellaneous stuff */
+    if (pref->retracted_after_i_id == UINT64_MAX)
+    {
+        pref->retracted_after_i_id = thisAgent->explanationBasedChunker->get_instantiation_count();
+    }
     pref->in_tm = false;
     pref->slot = NIL;      /* BUG shouldn't we use pref->slot in place of pref->in_tm? */
     mark_slot_as_changed(thisAgent, s);
@@ -553,6 +604,13 @@ void process_o_rejects_and_deallocate_them(agent* thisAgent, preference* o_rejec
         s = find_slot(pref->id, pref->attr);
         if (s)
         {
+            if (s->isa_module_slot)
+            {
+                warn_protected_module_slot(thisAgent, s, pref);
+                preference_remove_ref(thisAgent, pref);
+                pref = next_pref;
+                continue;
+            }
             /*  remove all pref's in the slot that have the same value */
             p = s->all_preferences;
             while (p)

@@ -55,6 +55,9 @@ namespace sml
             // (and perhaps embedded connections too?)
             bool    m_bTraceCommunications ;
             
+            KernelSML*                  m_pKernel ;
+            std::atomic<int>            m_PendingAfterConnectionEvents ;
+            
             // Loopback UDP socket used to wake ReceiverThread from select() when
             // an in-process EmbeddedConnectionAsynch message arrives or on shutdown.
             SOCKET                      m_WakeupSocket ;

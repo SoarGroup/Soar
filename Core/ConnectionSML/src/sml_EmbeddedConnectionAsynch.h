@@ -16,6 +16,7 @@
 #include "sml_Connection.h"
 #include "sml_EmbeddedConnection.h"
 #include "thread_Event.h"
+#include <unordered_map>
 
 namespace sml
 {
@@ -35,12 +36,10 @@ namespace sml
             // Making it protected so you can't accidentally create one like this.
             EmbeddedConnectionAsynch() { }
             
-            /** A list of messages we've received that have "ack" fields but have yet to match up to the commands which triggered them */
-            MessageList     m_ReceivedMessageList ;
+            /** Exact map of awaited message IDs -> received ack XML (NULL while still in flight) */
+            std::unordered_map<std::string, soarxml::ElementXML*> m_PendingResponses ;
             
-            enum            { kMaxListSize = 4096 } ;
-            
-            /** Ensures only one thread accesses the response list at a time **/
+            /** Ensures only one thread accesses the response map at a time **/
             soar_thread::Mutex  m_ListMutex ;
             
             /** An event object which we use to have one thread sleep while waiting for another thread to drop off a response to a message */
@@ -105,6 +104,8 @@ namespace sml
             }
             virtual void SendMsg(soarxml::ElementXML* pMsg) ;
             virtual soarxml::ElementXML* GetResponseForID(char const* pID, bool wait) ;
+            virtual void BeginAwaitingResponse(char const* pID) ;
+            virtual void EndAwaitingResponse(char const* pID) ;
             virtual bool ReceiveMessages(bool allMessages) ;
     } ;
     

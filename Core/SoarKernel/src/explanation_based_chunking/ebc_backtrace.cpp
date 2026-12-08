@@ -16,6 +16,7 @@
 
 #include "agent.h"
 #include "condition.h"
+#include "decide.h"
 #include "explanation_memory.h"
 #include "instantiation.h"
 #include "mem.h"
@@ -77,7 +78,7 @@ void Explanation_Based_Chunker::add_to_grounds(condition* cond)
     push(thisAgent, (cond), grounds);
 }
 
-void Explanation_Based_Chunker::add_to_locals(condition* cond)
+void Explanation_Based_Chunker::add_to_locals(condition* cond, instantiation* enclosing_o_inst)
 {
     // Check if this local condition has constant match tests
     if (ebc_settings[SETTING_EBC_LEARNING_ON])
@@ -86,6 +87,60 @@ void Explanation_Based_Chunker::add_to_locals(condition* cond)
     }
     
     push(thisAgent, (cond), locals);
+    m_locals_o_inst_stack.emplace_back(cond, enclosing_o_inst);
+}
+
+preference* Explanation_Based_Chunker::get_resolved_bt_trace(condition* cond)
+{
+    if (!cond) return NULL;
+    auto it = m_bt_resolved_traces.find(cond);
+    return (it != m_bt_resolved_traces.end()) ? it->second : cond->bt.trace;
+}
+
+preference* Explanation_Based_Chunker::resolve_cond_bt_trace(condition* cond, instantiation* enclosing_o_inst)
+{
+    preference* lTrace = cond->bt.trace;
+    if (!lTrace)
+    {
+        return NULL;
+    }
+
+    const goal_stack_level target_level = cond->inst ? cond->inst->match_goal_level : 0;
+
+    if (enclosing_o_inst == NULL)
+    {
+        const uint64_t ceiling = m_inst ? m_inst->i_id : UINT64_MAX;
+        if (preference_is_live_at(lTrace, UINT64_MAX) && preference_is_live_at(lTrace, ceiling))
+        {
+            return lTrace;
+        }
+        preference* live = find_live_preference_for_wme(thisAgent, cond->bt.wme_, UINT64_MAX, target_level);
+        if (live && (!live->inst || (live->inst->i_id <= ceiling)))
+        {
+            return live;
+        }
+        return lTrace;
+    }
+
+    const uint64_t ceiling = enclosing_o_inst->i_id;
+    if (preference_is_live_at(lTrace, ceiling))
+    {
+        return lTrace;
+    }
+
+    if (enclosing_o_inst->bt_trace_overrides)
+    {
+        for (const auto& kv : *enclosing_o_inst->bt_trace_overrides)
+        {
+            if (kv.first == cond)
+            {
+                return kv.second;
+            }
+        }
+    }
+
+    preference* hist = find_live_preference_for_wme(thisAgent, cond->bt.wme_, ceiling, target_level);
+    return hist ? hist : lTrace;
 }
 
 /* -------------------------------------------------------------------
@@ -101,11 +156,12 @@ void Explanation_Based_Chunker::add_to_locals(condition* cond)
         appropriate set (locals, grounds, negated_set).
 ------------------------------------------------------------------- */
 
-void Explanation_Based_Chunker::backtrace_through_instantiation(preference* pPref, condition* trace_cond, uint64_t bt_depth, BTSourceType bt_type)
+void Explanation_Based_Chunker::backtrace_through_instantiation(preference* pPref, condition* trace_cond, uint64_t bt_depth, BTSourceType bt_type, instantiation* enclosing_o_inst)
 {
 
     instantiation* inst = pPref->inst;
     rhs_quadruple rhs_funcs = pPref->rhs_func_inst_identities;
+    instantiation* next_o_inst = pPref->o_supported ? inst : enclosing_o_inst;
 
     condition* c;
     cons *negateds_to_print;
@@ -131,9 +187,29 @@ void Explanation_Based_Chunker::backtrace_through_instantiation(preference* pPre
             inst->explain_depth = bt_depth;
         }
     }
-    /* --- if the instantiation has already been BT'd, don't repeat it --- */
+    /* --- if the instantiation has already been BT'd, don't repeat it unless
+     *     it was previously visited only under a lower o-supported ceiling and
+     *     is now reached under a newer ceiling where an earlier trace had died --- */
+    const uint64_t next_ceiling = next_o_inst ? next_o_inst->i_id : UINT64_MAX;
     if (inst->backtrace_number == backtrace_number)
     {
+        auto prev_it = m_inst_bt_max_ceiling.find(inst);
+        if ((prev_it != m_inst_bt_max_ceiling.end()) && (next_ceiling > prev_it->second))
+        {
+            prev_it->second = next_ceiling;
+            for (c = inst->top_of_instantiated_conditions; c != NIL; c = c->next)
+            {
+                if ((c->type == POSITIVE_CONDITION) &&
+                    (c->data.tests.id_test->eq_test->data.referent->id->level > m_goal_level))
+                {
+                    preference* prev_trace = get_resolved_bt_trace(c);
+                    if (prev_trace && !preference_is_live_at(prev_trace, next_ceiling))
+                    {
+                        add_to_locals(c, next_o_inst);
+                    }
+                }
+            }
+        }
         if (thisAgent->trace_settings[TRACE_BACKTRACING_SYSPARAM])
         {
             thisAgent->outputManager->printa(thisAgent, "(We already backtraced through this instantiation.)\n");
@@ -144,6 +220,7 @@ void Explanation_Based_Chunker::backtrace_through_instantiation(preference* pPre
     }
 
     inst->backtrace_number = backtrace_number;
+    m_inst_bt_max_ceiling[inst] = next_ceiling;
     thisAgent->explanationMemory->add_bt_instantiation(inst, bt_type);
     thisAgent->explanationMemory->increment_stat_instantations_backtraced();
 
@@ -157,11 +234,11 @@ void Explanation_Based_Chunker::backtrace_through_instantiation(preference* pPre
     /* We must backtrace through OSK even if we're not adding OSK because prohibits also use this mechanism */
     if (inst->OSK_prefs)
     {
-        backtrace_through_OSK(inst->OSK_prefs, inst->explain_depth);
+        backtrace_through_OSK(inst->OSK_prefs, inst->explain_depth, next_o_inst);
     }
     if (inst->OSK_proposal_prefs)
     {
-        backtrace_through_OSK(inst->OSK_proposal_prefs, inst->explain_depth);
+        backtrace_through_OSK(inst->OSK_proposal_prefs, inst->explain_depth, next_o_inst);
     }
 
     /* --- scan through conditions, collect grounds and locals --- */
@@ -185,7 +262,7 @@ void Explanation_Based_Chunker::backtrace_through_instantiation(preference* pPre
             } else {                                                /* A local sub-state WME */
                 if (ebc_settings[SETTING_EBC_LEARNING_ON])
                     cache_constraints_in_cond(c);
-                add_to_locals(c);
+                add_to_locals(c, next_o_inst);
             }
         }
         else
@@ -232,7 +309,7 @@ void Explanation_Based_Chunker::backtrace_through_instantiation(preference* pPre
    This routine backtraces through locals, and keeps doing so until
    there are no more locals to BT.
 --------------------------------------------------------------- */
-void Explanation_Based_Chunker::backtrace_through_OSK(cons* pOSKPrefList, uint64_t lExplainDepth)
+void Explanation_Based_Chunker::backtrace_through_OSK(cons* pOSKPrefList, uint64_t lExplainDepth, instantiation* enclosing_o_inst)
 {
     cons* l_OSK_prefs;
     preference* p;
@@ -247,97 +324,13 @@ void Explanation_Based_Chunker::backtrace_through_OSK(cons* pOSKPrefList, uint64
             print_preference(thisAgent, p);
         }
 
-        backtrace_through_instantiation(p, NULL, lExplainDepth, BT_OSK);
+        backtrace_through_instantiation(p, NULL, lExplainDepth, BT_OSK, enclosing_o_inst);
 
         if (thisAgent->trace_settings[TRACE_BACKTRACING_SYSPARAM])
         {
             xml_end_tag(thisAgent, kTagOSKPreference);
         }
     }
-}
-static inline bool pref_is_live_for_backtrace(preference* pref)
-{
-    if (!pref || !pref->in_tm)
-    {
-        return false;
-    }
-    if (!pref->o_supported && pref->inst && pref->inst->prod &&
-        pref->inst->in_prod_instantiations && pref->inst->rete_p_token == NIL)
-    {
-        /* I-supported instantiation already lost its Rete match and is queued in ms_retractions */
-        return false;
-    }
-    return true;
-}
-
-preference* resolve_live_bt_trace(agent* thisAgent, condition* cond)
-{
-    preference* lTrace = cond->bt.trace;
-    if (!lTrace || pref_is_live_for_backtrace(lTrace))
-    {
-        return lTrace;
-    }
-
-    wme* w = cond->bt.wme_;
-    if (!w || w->removed_from_wm)
-    {
-        /* WME itself is no longer in WM (e.g., historical support of an earlier o-supported step) */
-        return lTrace;
-    }
-
-    preference* replacement = NULL;
-    if (w->preference && (w->preference->value == w->value) && pref_is_live_for_backtrace(w->preference))
-    {
-        replacement = w->preference;
-    }
-    else
-    {
-        /* Same-wave fallback before decide_non_context_slot / do_acceptable_preference_wme_changes_for_slot
-         * has updated w->preference: find a live require/acceptable preference supporting w->value. */
-        slot* s = lTrace->slot ? lTrace->slot : find_slot(w->id, w->attr);
-        if (s)
-        {
-            bool rejected = false;
-            if (!w->acceptable && !s->isa_context_slot)
-            {
-                for (preference* rp = s->preferences[PROHIBIT_PREFERENCE_TYPE]; rp != NIL && !rejected; rp = rp->next)
-                {
-                    if ((rp->value == w->value) && pref_is_live_for_backtrace(rp)) rejected = true;
-                }
-                for (preference* rp = s->preferences[REJECT_PREFERENCE_TYPE]; rp != NIL && !rejected; rp = rp->next)
-                {
-                    if ((rp->value == w->value) && pref_is_live_for_backtrace(rp)) rejected = true;
-                }
-            }
-            if (!rejected)
-            {
-                for (preference* p = s->preferences[REQUIRE_PREFERENCE_TYPE]; p != NIL && !replacement; p = p->next)
-                {
-                    if ((p->value == w->value) && pref_is_live_for_backtrace(p)) replacement = p;
-                }
-                for (preference* p = s->preferences[ACCEPTABLE_PREFERENCE_TYPE]; p != NIL && !replacement; p = p->next)
-                {
-                    if ((p->value == w->value) && pref_is_live_for_backtrace(p)) replacement = p;
-                }
-            }
-        }
-    }
-
-    if (!replacement)
-    {
-        return lTrace;
-    }
-
-    if (cond->inst && (replacement->level > cond->inst->match_goal_level))
-    {
-        preference* level_clone = find_clone_for_level(replacement, cond->inst->match_goal_level);
-        if (level_clone)
-        {
-            replacement = level_clone;
-        }
-    }
-
-    return replacement;
 }
 
 void Explanation_Based_Chunker::trace_locals()
@@ -361,6 +354,14 @@ void Explanation_Based_Chunker::trace_locals()
         cond = static_cast<condition_struct*>(c->first);
         free_cons(thisAgent, c);
 
+        instantiation* enclosing_o_inst = NULL;
+        if (!m_locals_o_inst_stack.empty())
+        {
+            assert(m_locals_o_inst_stack.back().first == cond);
+            enclosing_o_inst = m_locals_o_inst_stack.back().second;
+            m_locals_o_inst_stack.pop_back();
+        }
+
         if (thisAgent->trace_settings[TRACE_BACKTRACING_SYSPARAM])
         {
             thisAgent->outputManager->printa(thisAgent, "\nFor local ");
@@ -370,14 +371,15 @@ void Explanation_Based_Chunker::trace_locals()
         }
 
         bt_pref = NULL;
-        preference* lTrace = resolve_live_bt_trace(thisAgent, cond);
+        preference* lTrace = resolve_cond_bt_trace(cond, enclosing_o_inst);
         if (lTrace)
         {
+            m_bt_resolved_traces[cond] = lTrace;
             bt_pref = (lTrace->level != m_results_match_goal_level) ? find_clone_for_level(lTrace, m_results_match_goal_level) : lTrace;
         }
         if (bt_pref)
         {
-            backtrace_through_instantiation(bt_pref, cond, cond->inst->explain_depth, BT_Normal);
+            backtrace_through_instantiation(bt_pref, cond, cond->inst->explain_depth, BT_Normal, enclosing_o_inst);
 
             if (thisAgent->trace_settings[TRACE_BACKTRACING_SYSPARAM])
             {
@@ -438,6 +440,9 @@ void Explanation_Based_Chunker::perform_dependency_analysis()
     increment_counter(grounds_tc);
     grounds = NIL;
     locals = NIL;
+    m_bt_resolved_traces.clear();
+    m_locals_o_inst_stack.clear();
+    m_inst_bt_max_ceiling.clear();
 
     thisAgent->explanationMemory->set_backtrace_number(backtrace_number);
 

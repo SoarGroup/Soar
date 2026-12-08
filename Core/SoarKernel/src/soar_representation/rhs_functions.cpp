@@ -863,8 +863,8 @@ void recursive_wme_copy(agent* thisAgent, Symbol* parent_id, wme* curwme,
         }
         else
         {
-            /* Make a new id symbol */
-            new_attr = thisAgent->symbolManager->make_new_identifier(curwme->attr->id->name_letter, 0, NIL);
+            /* Make a new id symbol at the destination graph's goal level */
+            new_attr = thisAgent->symbolManager->make_new_identifier(curwme->attr->id->name_letter, parent_id->id->level, NIL);
             made_new_attr_symbol = true;
         }
 
@@ -883,8 +883,8 @@ void recursive_wme_copy(agent* thisAgent, Symbol* parent_id, wme* curwme,
         }
         else
         {
-            /* Make a new id symbol */
-            new_value = thisAgent->symbolManager->make_new_identifier(curwme->value->id->name_letter, 0, NIL);
+            /* Make a new id symbol at the destination graph's goal level */
+            new_value = thisAgent->symbolManager->make_new_identifier(curwme->value->id->name_letter, parent_id->id->level, NIL);
             made_new_value_symbol = true;
         }
 
@@ -951,8 +951,9 @@ Symbol* deep_copy_rhs_function_code(agent* thisAgent, cons* args, void* /*user_d
         return thisAgent->symbolManager->make_str_constant("*symbol not id*");
     }
 
-    /* Make the new root identifier symbol.  We'll set the level in create_instantiation. */
-    Symbol* retval = thisAgent->symbolManager->make_new_identifier('D', 0, NIL);
+    /* Construct the root identifier directly at the enclosing RHS action's goal level */
+    const goal_stack_level dc_level = (thisAgent->rhs_func_new_id_level >= TOP_GOAL_LEVEL) ? thisAgent->rhs_func_new_id_level : TOP_GOAL_LEVEL;
+    Symbol* retval = thisAgent->symbolManager->make_new_identifier('D', dc_level, NIL);
 
     /* Now processing the wme's associated with the passed in symbol */
     std::unordered_map<Symbol*, Symbol*> processedSymbols;
@@ -1071,11 +1072,17 @@ Symbol* xmltowme_get_value(agent* thisAgent, ElementXML_Handle element, LinkMap&
 
 Symbol* xmltowme_from_xml_internal(agent* thisAgent, ElementXML_Handle element, Symbol* targetId, LinkMap& linkMap, Links& links)
 {
+    const goal_stack_level xml_level = (targetId && (targetId->id->level >= TOP_GOAL_LEVEL))
+        ? targetId->id->level
+        : ((thisAgent->rhs_func_new_id_level >= TOP_GOAL_LEVEL) ? thisAgent->rhs_func_new_id_level : TOP_GOAL_LEVEL);
     if (targetId == NULL)
     {
         const char* tag = soarxml_GetTagName(element);
-        targetId = thisAgent->symbolManager->make_new_identifier(*tag, 0, NIL);
+        targetId = thisAgent->symbolManager->make_new_identifier(*tag, xml_level, NIL);
     }
+
+    const goal_stack_level saved_rhs_level = thisAgent->rhs_func_new_id_level;
+    thisAgent->rhs_func_new_id_level = xml_level;
 
     int numChildren = soarxml_GetNumberChildren(element);
     for (int i = 0; i < numChildren; i++)
@@ -1095,10 +1102,15 @@ Symbol* xmltowme_from_xml_internal(agent* thisAgent, ElementXML_Handle element, 
 
             // add wme
             soar_module::add_module_wme(thisAgent, targetId, attribute, value, false, false);
+            thisAgent->symbolManager->symbol_remove_ref(&attribute);
             const char* link = soarxml_GetAttribute(child, "link-id");
             if (link != NULL)
             {
                 linkMap.insert(std::make_pair(std::string(link), value));
+            }
+            else
+            {
+                thisAgent->symbolManager->symbol_remove_ref(&value);
             }
         }
         else
@@ -1112,6 +1124,7 @@ Symbol* xmltowme_from_xml_internal(agent* thisAgent, ElementXML_Handle element, 
         }
     }
 
+    thisAgent->rhs_func_new_id_level = saved_rhs_level;
     return targetId;
 }
 
@@ -1132,6 +1145,13 @@ Symbol* xmltowme_from_xml(agent* thisAgent, ElementXML_Handle element, Symbol* t
         {
             // Warning Unknown link target
         }
+        Symbol* attrSym = link.attribute;
+        thisAgent->symbolManager->symbol_remove_ref(&attrSym);
+    }
+    for (auto& kv : linkMap)
+    {
+        Symbol* valSym = kv.second;
+        thisAgent->symbolManager->symbol_remove_ref(&valSym);
     }
     return result;
 }

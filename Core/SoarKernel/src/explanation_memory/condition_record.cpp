@@ -91,7 +91,7 @@ void condition_record::init(agent* myAgent, condition* pCond, uint64_t pCondID, 
     parent_instantiation = NULL;
     cached_wme = pCond->bt.wme_;
 
-    preference* lTrace = pCond->bt.trace ? resolve_live_bt_trace(thisAgent, pCond) : NULL;
+    preference* lTrace = isChunkInstantiation ? pCond->bt.trace : thisAgent->explanationBasedChunker->get_resolved_bt_trace(pCond);
     if (lTrace)
     {
         if (isChunkInstantiation)
@@ -142,6 +142,8 @@ void condition_record::connect_to_action()
     {
         parent_action = parent_instantiation->find_rhs_action(cached_pref);
     }
+    /* Non-chunk condition_records only use cached_pref transiently here; do not retain unrefcounted pointers. */
+    cached_pref = NULL;
 }
 
 void condition_record::viz_connect_to_action(goal_stack_level pMatchLevel, bool isChunkInstantiation)
@@ -162,7 +164,7 @@ void condition_record::update_condition(condition* pCond, instantiation_record* 
     {
         set_matched_wme_for_cond(pCond);
     }
-    preference* lTrace = pCond->bt.trace ? resolve_live_bt_trace(thisAgent, pCond) : NULL;
+    preference* lTrace = isChunkInstantiation ? pCond->bt.trace : thisAgent->explanationBasedChunker->get_resolved_bt_trace(pCond);
     cached_pref = lTrace;
     cached_wme = pCond->bt.wme_;
     if (lTrace)
