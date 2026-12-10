@@ -29,6 +29,7 @@
 #include "symbol.h"
 #include "working_memory.h"
 
+#include <atomic>
 #include <iostream>
 #include <fstream>
 #include <map>
@@ -38,6 +39,8 @@ using namespace sml ;
 
 // On Windows this is set to the DLL's hModule handle.
 void* KernelSML::s_hModule = NULL ;
+
+static std::atomic<int> s_ActiveKernelCount(0) ;
 
 static soar_thread::Mutex* GetGlobalKernelMutex()
 {
@@ -72,11 +75,15 @@ KernelExecutionLock::~KernelExecutionLock()
 KernelCallbackUnlockScope::KernelCallbackUnlockScope(Connection* pConnection)
     : m_SavedDepth(0)
 {
-    /* Release ONLY the process-wide singleton mutex across client callbacks while
-     * keeping this KernelSML's own m_pKernelMutex continuously locked on the
-     * executing kernel thread. No other connection or thread can enter this
-     * KernelSML mid-phase, and lock acquisition order remains strictly K_i -> Global. */
-    if (pConnection && s_GlobalKernelLockDepth > 0)
+    /* Keep both m_pKernelMutex and s_pGlobalKernelMutex continuously locked in all
+     * single-kernel processes and on all synchronous in-thread connections. Release
+     * ONLY the process-wide singleton mutex when multiple KernelSML instances are
+     * active in the same process AND this callback blocks across an async/remote IPC
+     * boundary, keeping this KernelSML's own m_pKernelMutex locked (K_i -> Global). */
+    if (pConnection
+        && (pConnection->IsAsynchronous() || pConnection->IsRemoteConnection())
+        && s_ActiveKernelCount.load(std::memory_order_acquire) > 1
+        && s_GlobalKernelLockDepth > 0)
     {
         m_SavedDepth = s_GlobalKernelLockDepth ;
         s_GlobalKernelLockDepth = 0 ;
@@ -118,6 +125,8 @@ KernelSML* KernelSML::CreateKernelSML(int portToListenOn)
 
 KernelSML::KernelSML(int portToListenOn)
 {
+    s_ActiveKernelCount.fetch_add(1, std::memory_order_acq_rel) ;
+
     // We'll use this to make sure only one connection is executing commands
     // in this kernel at a time; KernelExecutionLock pairs it with the
     // process-wide Soar kernel mutex.
@@ -213,6 +222,8 @@ KernelSML::~KernelSML()
     delete m_pConnectionManager ;
 
     delete m_pKernelMutex ;
+
+    s_ActiveKernelCount.fetch_sub(1, std::memory_order_acq_rel) ;
 }
 
 /*************************************************************
