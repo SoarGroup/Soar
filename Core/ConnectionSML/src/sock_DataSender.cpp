@@ -1,6 +1,7 @@
 #include "portability.h"
 
 #include "sock_DataSender.h"
+#include <string>
 
 using namespace sock ;
 
@@ -23,13 +24,11 @@ bool DataSender::SendString(char const* pString)
     // from a big-endian machine to a little endian one or vice-versa).
     uint32_t netLen = htonl(len) ;
     
-    // Send the length out first
-    bool ok = SendBuffer(reinterpret_cast<const char*>(&netLen), sizeof(netLen)) ;
-    
-    // Now send the string of characters
-    ok = ok && SendBuffer(pString, len) ;
-    
-    return ok ;
+    // Send the length and the characters in one write, so Nagle's algorithm
+    // does not hold the characters back until the length is acknowledged.
+    std::string buffer(reinterpret_cast<const char*>(&netLen), sizeof(netLen)) ;
+    buffer.append(pString, len) ;
+    return SendBuffer(buffer.data(), static_cast<uint32_t>(buffer.size())) ;
 }
 
 /////////////////////////////////////////////////////////////////////
