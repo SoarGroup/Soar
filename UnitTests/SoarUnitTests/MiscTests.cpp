@@ -2045,5 +2045,13 @@ void MiscTests::testSanitizerAndPushArchitecture()
     std::string s1Ep2 = agent->ExecuteCommandLine("print S1");
     assertTrue_msg("Learned chunk over-specialized <x> and <y> through S3 justification: " + s1Ep2 + "\nChunk:\n" + learnedChunks,
                    s1Ep2.find("^solved yes") != std::string::npos);
+
+    // #575: `production optimize-attribute <attr> 1` warns that 1 is already the default
+    std::string optOne = agent->ExecuteCommandLine("production optimize-attribute thing 1");
+    assertTrue_msg("production optimize-attribute <attr> 1 should succeed with a warning: " + optOne,
+                   agent->GetLastCommandLineResult() && optOne.find("Warning:") != std::string::npos);
+    std::string optFour = agent->ExecuteCommandLine("production optimize-attribute thing 4");
+    assertTrue_msg("production optimize-attribute <attr> 4 should not warn: " + optFour,
+                   agent->GetLastCommandLineResult() && optFour.find("Warning:") == std::string::npos);
 }
 

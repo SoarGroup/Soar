@@ -111,8 +111,8 @@ To compile the extra SML wrapper libs, you will need the following:
   - Linux: `sudo apt install python3-dev`
 - .NET SDK 6.0+ (`dotnet`) (only needed for C# wrapper)
   - Mac: `brew install --cask dotnet-sdk`
-- Tcl 8.6 (only needed for Tcl wrapper and TclSoarlib)
-  - Mac: `brew install tcl-tk@8`
+- Tcl (only needed for Tcl wrapper and TclSoarlib)
+  - Mac: `brew install tcl-tk`
 
 ### Build with Scons
 

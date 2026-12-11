@@ -1030,6 +1030,10 @@ bool CommandLineInterface::DoMultiAttributes(const std::string* pAttribute, int 
     {
         n = 10;
     }
+    else if (n == 1)
+    {
+        PrintCLIMessage("Warning: Requested optimize-attribute value is 1, which is already the default for all attributes.");
+    }
 
     // Set it
     Symbol* s = thisAgent->symbolManager->make_str_constant(pAttribute->c_str());

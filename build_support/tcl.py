@@ -34,55 +34,66 @@ class TclInstallInfo:
         return True, ""
 
 
+def __probe_tcl_candidates(home_dir: Path, lib_pairs: list, include_rel_dirs: list, env, label: str) -> Optional[TclInstallInfo]:
+    last_msg = "no matching Tcl library/header layout"
+    for inc_rel in include_rel_dirs:
+        inc_dir = home_dir / inc_rel
+        for dyn_name, inc_lib in lib_pairs:
+            info = TclInstallInfo(
+                home=home_dir,
+                lib_dir=home_dir / "lib",
+                include_dir=inc_dir,
+                dyn_lib_name=dyn_name,
+                include_lib_name=inc_lib,
+            )
+            valid, msg = info.is_valid()
+            if valid:
+                return info
+            last_msg = msg
+    print(f"{env['INDENT']}Tcl not found in {label}: {last_msg}")
+    return None
+
+
 def __get_tcl_from_local_dir_mac(env, local_compiled_dir=None, tcl_suffix=None) -> Optional[TclInstallInfo]:
     if not local_compiled_dir:
         return None
 
-    if tcl_suffix is None:
-        tcl_suffix = ""
-
-    home_dir = Path(local_compiled_dir)
-    install_info = TclInstallInfo(
-        home=home_dir,
-        lib_dir=home_dir / "lib",
-        include_dir=home_dir / "include",
-        dyn_lib_name=f"libtcl8.6{tcl_suffix}.dylib",
-        include_lib_name=f"tcl8.6{tcl_suffix}",
+    suffixes = [tcl_suffix] if tcl_suffix is not None else [""]
+    pairs = []
+    for s in suffixes:
+        pairs.extend([
+            (f"libtcl9.0{s}.dylib", f"tcl9.0{s}"),
+            (f"libtcl8.6{s}.dylib", f"tcl8.6{s}"),
+        ])
+    return __probe_tcl_candidates(
+        Path(local_compiled_dir), pairs, ["include/tcl-tk", "include"], env, str(local_compiled_dir)
     )
-    valid, msg = install_info.is_valid()
-    if not valid:
-        print(f"{env['INDENT']}Tcl not found in directory {local_compiled_dir}: {msg}")
-        return None
 
-    return install_info
 
 def __get_brew_tcl_install_info_mac(env) -> Optional[TclInstallInfo]:
-    # TODO: Tcl 9 is out! Can we support that? https://github.com/SoarGroup/Soar/issues/524
-    prefix_candidates = ["tcl-tk@8", "tcl-tk"]
+    # Prefer non-deprecated Homebrew `tcl-tk` (Tcl 9.0), falling back to `tcl-tk@8` (Tcl 8.6) if installed.
+    prefix_candidates = ["tcl-tk", "tcl-tk@8"]
 
     for prefix in prefix_candidates:
         print(f"{env['INDENT']}Checking brew prefix {prefix}...")
         try:
             brew_installed_dir = (
-                subprocess.check_output(["brew", "--prefix", prefix]).decode().strip()
+                subprocess.check_output(["brew", "--prefix", prefix], stderr=subprocess.DEVNULL).decode().strip()
             )
-        except subprocess.CalledProcessError:
+        except (subprocess.CalledProcessError, FileNotFoundError):
             print(f"{env['INDENT']}Could not locate Tcl at brew prefix {prefix}")
             continue
 
         home_dir = Path(brew_installed_dir)
-        install_info = TclInstallInfo(
-            home=home_dir,
-            lib_dir=home_dir / "lib",
-            include_dir=home_dir / "include" / "tcl-tk",
-            dyn_lib_name="libtcl8.6.dylib",
-            include_lib_name="tcl8.6",
+        info = __probe_tcl_candidates(
+            home_dir,
+            [("libtcl9.0.dylib", "tcl9.0"), ("libtcl8.6.dylib", "tcl8.6")],
+            ["include/tcl-tk", "include"],
+            env,
+            f"brew prefix {prefix} ({home_dir})",
         )
-        valid, msg = install_info.is_valid()
-        if not valid:
-            print(f"{env['INDENT']}Brew-installed Tcl could not be loaded from prefix {prefix}: {msg}")
-            continue
-        return install_info
+        if info:
+            return info
 
     return None
 
@@ -128,21 +139,19 @@ def __prepare_for_compiling_with_tcl_mac(env, tcl_path_override, tcl_suffix):
 def __prepare_for_compiling_with_tcl_linux(env, tcl_path_override, tcl_suffix):
     indent = env["INDENT"]
 
-    if tcl_suffix is None:
-        tcl_suffix = "t"
-
     if tcl_path_override:
         home_dir = Path(tcl_path_override)
-        install_info = TclInstallInfo(
-            home=home_dir,
-            lib_dir=home_dir / "lib",
-            include_dir=home_dir / "include",
-            dyn_lib_name=f"tcl86{tcl_suffix}.so",
-            include_lib_name=f"tcl86{tcl_suffix}",
-        )
-        valid, msg = install_info.is_valid()
-        if not valid:
-            print(f"{indent}Tcl not found in {home_dir}: {msg}")
+        suffixes = [tcl_suffix] if tcl_suffix is not None else ["t", ""]
+        pairs = []
+        for s in suffixes:
+            pairs.extend([
+                (f"libtcl8.6{s}.so", f"tcl8.6{s}"),
+                (f"tcl86{s}.so", f"tcl86{s}"),
+                (f"libtcl9.0{s}.so", f"tcl9.0{s}"),
+                (f"tcl90{s}.so", f"tcl90{s}"),
+            ])
+        install_info = __probe_tcl_candidates(home_dir, pairs, ["include", "include/tcl8.6", "include/tcl9.0"], env, str(home_dir))
+        if not install_info:
             return False
         print(f"{indent}Found Tcl at specified location: " + str(install_info.home))
         __append_tcl_compile_flags(env, install_info)
@@ -162,24 +171,23 @@ def __prepare_for_compiling_with_tcl_linux(env, tcl_path_override, tcl_suffix):
 def __prepare_for_compiling_with_tcl_windows(env, tcl_path_override, tcl_suffix):
     indent = env["INDENT"]
 
-    if tcl_suffix is None:
-        tcl_suffix = "t"
-
     if tcl_path_override:
         home_dir = Path(tcl_path_override)
     else:
         home_dir = Path("C:/ActiveTcl")
 
-    install_info = TclInstallInfo(
-        home=home_dir,
-        lib_dir=home_dir / "lib",
-        include_dir=home_dir / "include",
-        dyn_lib_name=f"tcl86{tcl_suffix}.lib",
-        include_lib_name=f"tcl86{tcl_suffix}",
-    )
-    valid, msg = install_info.is_valid()
-    if not valid:
-        print(f"{indent}Tcl not found in {home_dir}: {msg}")
+    suffixes = [tcl_suffix] if tcl_suffix is not None else ["t", ""]
+    # Also try empty suffix automatically when Tcl 9.0 (which dropped the 't' suffix) is installed
+    if "" not in suffixes:
+        suffixes.append("")
+    pairs = []
+    for s in suffixes:
+        pairs.extend([
+            (f"tcl86{s}.lib", f"tcl86{s}"),
+            (f"tcl90{s}.lib", f"tcl90{s}"),
+        ])
+    install_info = __probe_tcl_candidates(home_dir, pairs, ["include"], env, str(home_dir))
+    if not install_info:
         print(f"{indent}{NO_TCL_MSG}")
         return False
     print(f"{indent}Found Tcl: " + str(install_info.home))

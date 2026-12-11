@@ -40,7 +40,7 @@
 
 // Some tcl interfaces were changed between tcl 8.3 and tcl 8.4
 // these defines are intended to work around these interface changes.
-#if (TCL_MAJOR_VERSION >= 8) && (TCL_MINOR_VERSION >= 4)
+#if (TCL_MAJOR_VERSION > 8) || ((TCL_MAJOR_VERSION == 8) && (TCL_MINOR_VERSION >= 4))
 #   define TCL_CONST const
 #else
 #   define TCL_CONST

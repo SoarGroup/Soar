@@ -58,7 +58,7 @@ jobs:
 
       - name: Setup tcl (macos)
         if: startsWith(matrix.os, 'macos')
-        run: brew install tcl-tk@8
+        run: brew install tcl-tk
 
       - name: Setup SWIG (macos)
         if: startsWith(matrix.os, 'macos')
@@ -98,12 +98,13 @@ jobs:
           PYTHONUTF8: 1
         run: python3 TestPythonSML.py
 
-      # different install directory, since tcl-tk default in homebrew is now 9.0, and we only support 8
-      # see https://github.com/SoarGroup/Soar/issues/524
+      # Homebrew tcl-tk (Tcl 9.0) is keg-only on macOS; invoke its tclsh directly
       - name: SML Tcl tests (macos)
         if: startsWith(matrix.os, 'macos')
         working-directory: ./out
-        run: $(brew --prefix tcl-tk@8)/bin/tclsh TestTclSML.tcl
+        run: |
+          TCL_BIN="$(brew --prefix tcl-tk)/bin"
+          if [ -x "$TCL_BIN/tclsh" ]; then "$TCL_BIN/tclsh" TestTclSML.tcl; else "$TCL_BIN/tclsh9.0" TestTclSML.tcl; fi
 
       - name: SML Tcl tests (ubuntu)
         if: ${{ !startsWith(matrix.os, 'macos') }}

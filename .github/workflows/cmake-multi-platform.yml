@@ -187,7 +187,7 @@ jobs:
 
       - name: Install Tcl dev headers (macOS)
         if: matrix.os == 'macos-latest'
-        run: brew install tcl-tk@8
+        run: brew install tcl-tk
 
       - name: Install dependencies (Unix)
         if: matrix.os != 'windows-latest'
@@ -234,7 +234,7 @@ jobs:
 
       - name: Configure CMake (macOS — brew Tcl is keg-only)
         if: matrix.os == 'macos-latest'
-        run: cmake --preset Release-swig -DCMAKE_PREFIX_PATH=$(brew --prefix tcl-tk@8)
+        run: cmake --preset Release-swig -DCMAKE_PREFIX_PATH=$(brew --prefix tcl-tk)
 
       - name: Configure CMake (Windows)
         if: matrix.os == 'windows-latest'

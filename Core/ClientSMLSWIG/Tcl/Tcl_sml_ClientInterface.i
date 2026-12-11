@@ -10,6 +10,11 @@
 // So I am including the header file for smlEventId here and forward declaring Agent
 // Even though the header for smlEventId is included later, this isn't harmful
 %{
+	#include <tcl.h>
+	#ifndef ClientData
+	typedef void* ClientData;
+	#endif
+
 	// helps quell warnings
 	#ifndef unused
 	#define unused(x) (void)(x)
