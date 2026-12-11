@@ -212,6 +212,9 @@ public:
 	
 	TEST(testTokenizer48, -1)
 	void testTokenizer48();
+
+	TEST(testTokenizer49, -1)
+	void testTokenizer49();
 	
 	void evaluate(CallData& cd);
 	

@@ -64,6 +64,8 @@ Connection::Connection()
     m_bIsDirectConnection = false ;
     m_bTraceCommunications = false ;
     m_bIsKernelSide = false ;
+    m_pWakeCallback = NULL ;
+    m_pWakeData = NULL ;
     
     m_Timer.reset();
     m_IncomingTime.reset();
@@ -408,8 +410,6 @@ ElementXML* Connection::InvokeCallbacks(ElementXML* pIncomingMsg)
 {
     ClearError() ;
     
-    MessageSML* pIncomingSML = (MessageSML*)pIncomingMsg ; // MessageSML is a soarxml::ElementXML, not sml::ElementXML
-    
     // Check that we were passed a valid message.
     if (pIncomingMsg == NULL)
     {
@@ -418,7 +418,7 @@ ElementXML* Connection::InvokeCallbacks(ElementXML* pIncomingMsg)
     }
     
     // Retrieve the type of this message
-    char const* pType = pIncomingSML->GetDocType() ;
+    char const* pType = pIncomingMsg->GetAttribute(sml_Names::kDocType) ;
     
     // Check that this message has a valid doc type (all valid SML do)
     if (pType == NULL)
@@ -428,7 +428,7 @@ ElementXML* Connection::InvokeCallbacks(ElementXML* pIncomingMsg)
     }
     
     // Decide if this message is a "call" which requires a "response"
-    bool isIncomingCall = pIncomingSML->IsCall() ;
+    bool isIncomingCall = (strcmp(pType, sml_Names::kDocType_Call) == 0) ;
     
     // See if we have a list of callbacks for this type
     CallbackList* pList = GetCallbackList(pType) ;
@@ -493,6 +493,27 @@ bool Connection::SendMessageGetResponse(AnalyzeXML* pAnalysis, ElementXML* pMsg)
     // (This allows us to run a separate thread in clients polling for events even
     //  when the client is sleeping, but we don't want them both to be sending/receiving at the same time).
     soar_thread::Lock lock(&m_ClientMutex) ;
+
+    struct ResponseAwaitScope
+    {
+        Connection* m_pConn ;
+        std::string m_ID ;
+        ResponseAwaitScope(Connection* pConn, char const* pID)
+            : m_pConn(pConn), m_ID(pID ? pID : "")
+        {
+            if (!m_ID.empty())
+            {
+                m_pConn->BeginAwaitingResponse(m_ID.c_str()) ;
+            }
+        }
+        ~ResponseAwaitScope()
+        {
+            if (!m_ID.empty())
+            {
+                m_pConn->EndAwaitingResponse(m_ID.c_str()) ;
+            }
+        }
+    } awaitScope(this, pMsg ? pMsg->GetAttribute(sml_Names::kID) : NULL) ;
     
     // Send the command over.
     SendMsg(pMsg);
@@ -980,9 +1001,7 @@ ElementXML* Connection::CreateSMLResponse(ElementXML const* pIncomingMsg)
         return NULL ;
     }
     
-    MessageSML* pIncomingSML = (MessageSML*)pIncomingMsg ; // MessageSML is a soarxml::ElementXML, not sml::ElementXML
-    
-    if (!pIncomingSML->GetID())
+    if (!pIncomingMsg->GetAttribute(sml_Names::kID))
     {
         SetError(Error::kArgumentIsNotSML) ;
         return NULL ;
@@ -993,7 +1012,7 @@ ElementXML* Connection::CreateSMLResponse(ElementXML const* pIncomingMsg)
     MessageSML* pMsg = new MessageSML(MessageSML::kResponse, GenerateID()) ;
     
     // Messages must have an ID and we use that as the response
-    char const* pAck = ((MessageSML*)pIncomingMsg)->GetID() ; // MessageSML is a soarxml::ElementXML, not sml::ElementXML
+    char const* pAck = pIncomingMsg->GetAttribute(sml_Names::kID) ;
     
     // Add an "ack=<id>" field to the response so the caller knows which
     // message we are responding to.

@@ -53,6 +53,8 @@ Explanation_Based_Chunker::Explanation_Based_Chunker(agent* myAgent)
     justification_name_prefix = make_memory_block_for_string(thisAgent, "justify");
 
     singletons = new symbol_set();
+    chunk_free_problem_spaces = NIL;
+    chunky_problem_spaces = NIL;
 
     lti_link_function = NULL;
     reinit();
@@ -61,6 +63,16 @@ Explanation_Based_Chunker::Explanation_Based_Chunker(agent* myAgent)
 Explanation_Based_Chunker::~Explanation_Based_Chunker()
 {
     clear_data();
+    if (chunk_free_problem_spaces)
+    {
+        free_list(thisAgent, chunk_free_problem_spaces);
+        chunk_free_problem_spaces = NIL;
+    }
+    if (chunky_problem_spaces)
+    {
+        free_list(thisAgent, chunky_problem_spaces);
+        chunky_problem_spaces = NIL;
+    }
     delete ebc_params;
     delete instantiation_identities;
     delete constraints;
@@ -70,13 +82,21 @@ Explanation_Based_Chunker::~Explanation_Based_Chunker()
     delete m_sym_to_var_map;
     free_memory_block_for_string(thisAgent, chunk_name_prefix);
     free_memory_block_for_string(thisAgent, justification_name_prefix);
-    if (ebc_settings[SETTING_EBC_LEARNING_ON]) clear_singletons();
+    clear_singletons();
     delete singletons;
 }
 
 void Explanation_Based_Chunker::reinit()
 {
     clear_data();
+    if (chunk_free_problem_spaces)
+    {
+        free_list(thisAgent, chunk_free_problem_spaces);
+    }
+    if (chunky_problem_spaces)
+    {
+        free_list(thisAgent, chunky_problem_spaces);
+    }
     inst_id_counter                     = 0;
     prod_id_counter                     = 0;
     identity_counter                    = 0;
@@ -198,7 +218,7 @@ Symbol* Explanation_Based_Chunker::generate_name_for_new_rule()
     }
 
     /* Step 3: Add impasse type */
-    switch (m_inst->match_goal->id->higher_goal->id->impasse_type)
+    switch (m_inst->match_goal->id->impasse_type)
     {
         case CONSTRAINT_FAILURE_IMPASSE_TYPE:
             new_rule_name += "*Failure";
@@ -273,14 +293,15 @@ void Explanation_Based_Chunker::set_up_rule_name()
 }
 void Explanation_Based_Chunker::clear_data()
 {
-    if (ebc_settings[SETTING_EBC_LEARNING_ON])
-    {
-        clear_cached_constraints();
-        clean_up_identities();
-        clear_merge_map();
-        clear_symbol_identity_map();
-        clear_id_to_identity_map();
-    }
+    clear_sti_variablization_map();
+    clear_cached_constraints();
+    clean_up_identities();
+    clear_merge_map();
+    clear_symbol_identity_map();
+    clear_id_to_identity_map();
+    m_bt_resolved_traces.clear();
+    m_locals_o_inst_stack.clear();
+    m_inst_bt_max_ceiling.clear();
 }
 
 goal_stack_level Explanation_Based_Chunker::get_inst_match_level()

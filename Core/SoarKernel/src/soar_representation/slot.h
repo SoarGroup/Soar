@@ -41,10 +41,13 @@ typedef struct slot_struct
     wme* acceptable_preference_wmes;                /* dll of acceptable pref. wmes */
     preference* all_preferences;                    /* dll of all pref's in the slot */
     preference* preferences[NUM_PREFERENCE_TYPES];  /* dlls for each type */
+    preference* preferences_tail[NUM_PREFERENCE_TYPES];
+    preference* preferences_cursor[NUM_PREFERENCE_TYPES];
     cons* OSK_prefs;                                /* list of OSK prefs to backtrace through */
     instantiation* instantiation_with_temp_OSK;     /* last operator proposal instantiation that had an OSK */
     Symbol* impasse_id;                             /* NIL if slot is not impassed */
     bool isa_context_slot;
+    bool isa_module_slot;                           /* true iff owned by an architectural module (add_module_wme) */
     byte impasse_type;
     bool marked_for_possible_removal;
     dl_cons* changed;   /* for non-context slots: points to the corresponding

@@ -2,8 +2,8 @@ Manifest-Version: 1.0
 Created-By: 11 (Eclipse Adoptium Temurin)
 Title: soar-debugger
 Vendor: University of Michigan
-Date: May 5 2026
-Version: 9.6.5
+Date: Nov 20 2026
+Version: 9.6.6a2
 Built-By: Steven Jones
 Copyright: (c) The Regents of the University of Michigan, 2026
 Main-Class: edu.umich.soar.debugger.Application

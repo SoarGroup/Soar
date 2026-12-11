@@ -113,6 +113,8 @@ wme* make_wme(agent* thisAgent, Symbol* id, Symbol* attr, Symbol* value, bool ac
     w->chunker_bt_last_ground_cond = NULL;
     w->is_singleton = false;
     w->singleton_status_checked = false;
+    w->is_module_wme = false;
+    w->removed_from_wm = false;
     w->local_singleton_id_identity_set = NULL_IDENTITY_SET;
     w->local_singleton_value_identity_set = NULL_IDENTITY_SET;
     w->next = NIL;
@@ -147,12 +149,17 @@ void add_wme_to_wm(agent* thisAgent, wme* w)
             w->value->id->isa_operator++;
         }
     }
+    if (w->attr->symbol_type == IDENTIFIER_SYMBOL_TYPE)
+    {
+        post_link_addition(thisAgent, w->id, w->attr);
+    }
 }
 
 void remove_wme_from_wm(agent* thisAgent, wme* w)
 {
 
     push(thisAgent, w, thisAgent->wmes_to_remove);
+    w->removed_from_wm = true;
 
     if (w->value->is_sti())
     {
@@ -161,6 +168,10 @@ void remove_wme_from_wm(agent* thisAgent, wme* w)
         {
             w->value->id->isa_operator--;
         }
+    }
+    if (w->attr->is_sti())
+    {
+        post_link_removal(thisAgent, w->id, w->attr);
     }
     /* When we remove a WME, we always have to determine if it's on a GDS, and, if
     so, after removing the WME, if there are no longer any WMEs on the GDS,
@@ -228,21 +239,8 @@ void do_buffered_wm_changes(agent* thisAgent)
         w = (wme_struct*)(c->first);
         #ifdef SPREADING_ACTIVATION_ENABLED
         if (w->id->symbol_type == IDENTIFIER_SYMBOL_TYPE && w->id->id->LTI_ID)
-        {//We attempt to keep track of ltis currently in wmem.
-            if (thisAgent->SMem->smem_in_wmem->find(w->id->id->LTI_ID) == thisAgent->SMem->smem_in_wmem->end())
-            {
-                (*(thisAgent->SMem->smem_in_wmem))[w->id->id->LTI_ID] = (uint64_t)1;
-                //This must have been newly added.
-                thisAgent->SMem->smem_context_additions->insert(w->id->id->LTI_ID);
-                if (thisAgent->SMem->smem_context_removals->find(w->id->id->LTI_ID) != thisAgent->SMem->smem_context_removals->end())
-                {
-                    thisAgent->SMem->smem_context_removals->erase(w->id->id->LTI_ID);
-                }
-            }
-            else
-            {
-                (*(thisAgent->SMem->smem_in_wmem))[w->id->id->LTI_ID] = (*(thisAgent->SMem->smem_in_wmem))[w->id->id->LTI_ID] + 1;
-            }
+        {
+            thisAgent->SMem->context_count(w->id->id->LTI_ID, 1);
         }
         #endif
         if (thisAgent->explanationBasedChunker->ebc_settings[SETTING_AUTOMATICALLY_CREATE_SINGLETONS] && (w->attr->is_string() && !w->attr->sc->singleton.possible))
@@ -257,25 +255,7 @@ void do_buffered_wm_changes(agent* thisAgent)
         #ifdef SPREADING_ACTIVATION_ENABLED
         if (w->id->symbol_type == IDENTIFIER_SYMBOL_TYPE && w->id->id->LTI_ID)
         {
-            if (thisAgent->SMem->smem_in_wmem->find(w->id->id->LTI_ID) != thisAgent->SMem->smem_in_wmem->end())
-            {
-                if ((*(thisAgent->SMem->smem_in_wmem))[w->id->id->LTI_ID] == 1)
-                {//We are removing the last instance = actual removal.
-                    thisAgent->SMem->smem_in_wmem->erase(w->id->id->LTI_ID);
-                    if (thisAgent->SMem->smem_context_additions->find(w->id->id->LTI_ID) != thisAgent->SMem->smem_context_additions->end())
-                    {
-                        thisAgent->SMem->smem_context_additions->erase(w->id->id->LTI_ID);
-                    }
-                    else
-                    {
-                        thisAgent->SMem->smem_context_removals->insert(w->id->id->LTI_ID);
-                    }
-                }
-                else
-                {//just reducing the number of instances.
-                    (*(thisAgent->SMem->smem_in_wmem))[w->id->id->LTI_ID] = (*(thisAgent->SMem->smem_in_wmem))[w->id->id->LTI_ID] - 1;
-                }
-            }
+            thisAgent->SMem->context_count(w->id->id->LTI_ID, -1);
         }
         #endif
         remove_wme_from_rete(thisAgent, static_cast<wme_struct*>(c->first));
@@ -332,6 +312,7 @@ void do_buffered_wm_changes(agent* thisAgent)
             filtered_print_wme_remove(thisAgent, w);
         }
 
+        w->preference = NIL;
         wme_remove_ref(thisAgent, w);
         free_cons(thisAgent, c);
         thisAgent->wme_removal_count++;

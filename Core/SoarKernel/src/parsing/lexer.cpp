@@ -822,40 +822,59 @@ void Lexer::addExec()
 
 Lexeme Lexer::get_lexeme_from_string (agent* thisAgent, const char* input)
 {
-    Lexer lexer = Lexer(thisAgent, input);
+    {
+        Lexer pipe_lexer(thisAgent, input);
+        pipe_lexer.current_lexeme.lex_string = "";
+        pipe_lexer.consume_whitespace_and_comments();
+        pipe_lexer.record_position_of_start_of_lexeme();
+
+        if (pipe_lexer.current_char == '|')
+        {
+            pipe_lexer.get_next_char();
+            bool closed = false;
+            while (pipe_lexer.current_char != EOF)
+            {
+                if (pipe_lexer.current_char == '\\')
+                {
+                    pipe_lexer.get_next_char();
+                    if (pipe_lexer.current_char == EOF)
+                    {
+                        break;
+                    }
+                    pipe_lexer.store_and_advance();
+                }
+                else if (pipe_lexer.current_char == '|')
+                {
+                    pipe_lexer.get_next_char();
+                    closed = true;
+                    break;
+                }
+                else
+                {
+                    pipe_lexer.store_and_advance();
+                }
+            }
+            while (pipe_lexer.current_char != EOF && isspace(static_cast<unsigned char>(pipe_lexer.current_char)))
+            {
+                pipe_lexer.get_next_char();
+            }
+            if (closed && pipe_lexer.current_char == EOF)
+            {
+                pipe_lexer.current_lexeme.type = STR_CONSTANT_LEXEME;
+                return pipe_lexer.current_lexeme;
+            }
+        }
+    }
+
+    Lexer lexer(thisAgent, input);
     lexer.current_lexeme.lex_string = "";
     lexer.consume_whitespace_and_comments();
-
-    // dispatch to lexer routine by first character in lexeme
     lexer.record_position_of_start_of_lexeme();
 
-    bool sym_constant_start_found = false;
-    bool sym_constant_end_found = false;
-
-    while (lexer.current_char!=EOF)
+    while (lexer.current_char != EOF)
     {
-        if (lexer.current_char=='|') {
-          if (!sym_constant_start_found)
-          {
-              sym_constant_start_found = true;
-          }
-          else
-          {
-              sym_constant_end_found = true;
-          }
-        lexer.get_next_char();
-      } else {
         lexer.store_and_advance();
-      }
-    };
-
-    if (sym_constant_end_found)
-    {
-        lexer.current_lexeme.type = STR_CONSTANT_LEXEME;
     }
-    else
-    {
-        lexer.determine_type_of_constituent_string();
-    }
+    lexer.determine_type_of_constituent_string();
     return lexer.current_lexeme;
 }

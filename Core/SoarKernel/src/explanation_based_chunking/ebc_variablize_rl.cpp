@@ -16,7 +16,8 @@ action* Explanation_Based_Chunker::variablize_rl_action(action* pRLAction, struc
 
     // get the preference value
     bool_quadruple was_unbound_vars;
-    id_sym = instantiate_rhs_value(thisAgent, pRLAction->id, -1, 's', tok, w, was_unbound_vars.id);
+    const goal_stack_level default_level = (thisAgent->active_level >= TOP_GOAL_LEVEL) ? thisAgent->active_level : TOP_GOAL_LEVEL;
+    id_sym = instantiate_rhs_value(thisAgent, pRLAction->id, default_level, 's', tok, w, was_unbound_vars.id);
     attr_sym = instantiate_rhs_value(thisAgent, pRLAction->attr, id_sym->id->level, 'a', tok, w, was_unbound_vars.attr);
     first_letter = first_letter_from_symbol(attr_sym);
     val_sym = instantiate_rhs_value(thisAgent, pRLAction->value, id_sym->id->level, first_letter, tok, w, was_unbound_vars.value);

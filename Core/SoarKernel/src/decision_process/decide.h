@@ -29,6 +29,7 @@
 
 #include "kernel.h"
 
+#include <cstdint>
 #include <set>
 #include <map>
 
@@ -127,6 +128,8 @@ typedef struct gds_struct
 
 extern void post_link_addition(agent* thisAgent, Symbol* from, Symbol* to);
 extern void post_link_removal(agent* thisAgent, Symbol* from, Symbol* to);
+extern bool preference_is_live_at(preference* pref, uint64_t max_inst_id = UINT64_MAX);
+extern preference* find_live_preference_for_wme(agent* thisAgent, wme* w, uint64_t max_inst_id = UINT64_MAX, goal_stack_level target_level = 0);
 
 extern void mark_context_slot_as_acceptable_preference_changed(agent* thisAgent, slot* s);
 extern void remove_existing_attribute_impasse_for_slot(agent* thisAgent, slot* s);

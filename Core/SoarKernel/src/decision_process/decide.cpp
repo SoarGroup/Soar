@@ -413,12 +413,14 @@ void promote_id_and_tc(agent* thisAgent, Symbol* id, goal_stack_level new_level)
     /* --- scan through all preferences and wmes for all slots for this id -- */
     for (w = id->id->input_wmes; w != NIL; w = w->next)
     {
+        promote_if_needed(thisAgent, w->attr);
         promote_if_needed(thisAgent, w->value);
     }
     for (s = id->id->slots; s != NIL; s = s->next)
     {
         for (pref = s->all_preferences; pref != NIL; pref = pref->all_of_slot_next)
         {
+            promote_if_needed(thisAgent, pref->attr);
             promote_if_needed(thisAgent, pref->value);
             if (preference_is_binary(pref->type))
             {
@@ -427,6 +429,7 @@ void promote_id_and_tc(agent* thisAgent, Symbol* id, goal_stack_level new_level)
         }
         for (w = s->wmes; w != NIL; w = w->next)
         {
+            promote_if_needed(thisAgent, w->attr);
             promote_if_needed(thisAgent, w->value);
         }
     } /* end of for slots loop */
@@ -666,6 +669,10 @@ void mark_id_and_tc_as_unknown_level(agent* thisAgent, Symbol* root)
         /* -- scan through all preferences and wmes for all slots for this id -- */
         for (w = id->id->input_wmes; w != NIL; w = w->next)
         {
+            if (w->attr->is_sti())
+            {
+                ids_to_walk.push_back(w->attr);
+            }
             if (w->value->is_sti())
             {
                 ids_to_walk.push_back(w->value);
@@ -676,6 +683,10 @@ void mark_id_and_tc_as_unknown_level(agent* thisAgent, Symbol* root)
         {
             for (pref = s->all_preferences; pref != NIL; pref = pref->all_of_slot_next)
             {
+                if (pref->attr->is_sti())
+                {
+                    ids_to_walk.push_back(pref->attr);
+                }
                 if (pref->value->is_sti())
                 {
                     ids_to_walk.push_back(pref->value);
@@ -700,6 +711,10 @@ void mark_id_and_tc_as_unknown_level(agent* thisAgent, Symbol* root)
 
             for (w = s->wmes; w != NIL; w = w->next)
             {
+                if (w->attr->is_sti())
+                {
+                    ids_to_walk.push_back(w->attr);
+                }
                 if (w->value->is_sti())
                 {
                     ids_to_walk.push_back(w->value);
@@ -763,6 +778,10 @@ void walk_and_update_levels(agent* thisAgent, Symbol* root)
         /* -- scan through all preferences and wmes for all slots for this id -- */
         for (w = id->id->input_wmes; w != NIL; w = w->next)
         {
+            if (level_update_needed(thisAgent, w->attr))
+            {
+                ids_to_walk.push_back(w->attr);
+            }
             if (level_update_needed(thisAgent, w->value))
             {
                 ids_to_walk.push_back(w->value);
@@ -773,6 +792,10 @@ void walk_and_update_levels(agent* thisAgent, Symbol* root)
         {
             for (pref = s->all_preferences; pref != NIL; pref = pref->all_of_slot_next)
             {
+                if (level_update_needed(thisAgent, pref->attr))
+                {
+                    ids_to_walk.push_back(pref->attr);
+                }
                 if (level_update_needed(thisAgent, pref->value))
                 {
                     ids_to_walk.push_back(pref->value);
@@ -797,6 +820,10 @@ void walk_and_update_levels(agent* thisAgent, Symbol* root)
 
             for (w = s->wmes; w != NIL; w = w->next)
             {
+                if (level_update_needed(thisAgent, w->attr))
+                {
+                    ids_to_walk.push_back(w->attr);
+                }
                 if (level_update_needed(thisAgent, w->value))
                 {
                     ids_to_walk.push_back(w->value);
@@ -2058,6 +2085,10 @@ void update_impasse_items(agent* thisAgent, Symbol* id, preference* items)
                     if (id->id->isa_goal)
                     {
                         /* Remove fake preference for goal item */
+                        if (w->preference->retracted_after_i_id == UINT64_MAX)
+                        {
+                            w->preference->retracted_after_i_id = thisAgent->explanationBasedChunker->get_instantiation_count();
+                        }
                         preference_remove_ref(thisAgent, w->preference);
                     }
 
@@ -2096,6 +2127,10 @@ void update_impasse_items(agent* thisAgent, Symbol* id, preference* items)
                 if (id->id->isa_goal)
                 {
                     /* Remove fake preference for goal item */
+                    if (cand->value->decider_wme->preference->retracted_after_i_id == UINT64_MAX)
+                    {
+                        cand->value->decider_wme->preference->retracted_after_i_id = thisAgent->explanationBasedChunker->get_instantiation_count();
+                    }
                     preference_remove_ref(thisAgent, cand->value->decider_wme->preference);
                 }
 
@@ -2128,6 +2163,12 @@ void decide_non_context_slot(agent* thisAgent, slot* s)
 {
     wme* w, *next_w;
     preference* candidates, *cand, *pref;
+
+    if (s->isa_module_slot)
+    {
+        assert(s->all_preferences == NIL);
+        return;
+    }
 
     candidates = run_non_context_preference_semantics(thisAgent, s);
 
@@ -2224,45 +2265,49 @@ void decide_non_context_slot(agent* thisAgent, slot* s)
                 WMEs should be added to the goal's GDS (the goal here being the
                 goal to which the added memory is attached). */
 
-            /* Find the highest level preference that is not the top level */
-            goal_stack_level    current_highest_level = LOWEST_POSSIBLE_GOAL_LEVEL;
-            Symbol*             current_highest_goal = NULL;
-            for (pref = w->preference; pref != NIL; pref = pref->next)
+            if (w->id->id->level > TOP_GOAL_LEVEL)
             {
-                if ((w->preference->o_supported == true) && (w->preference->level != 1) &&
-                    (w->preference->inst->match_goal_level < current_highest_level))
+                /* Find the highest level preference that is not the top level */
+                goal_stack_level    current_highest_level = LOWEST_POSSIBLE_GOAL_LEVEL;
+                Symbol*             current_highest_goal = NULL;
+                for (pref = w->preference; pref != NIL; pref = pref->next)
                 {
-                    current_highest_level = w->preference->inst->match_goal_level;
-                    current_highest_goal = w->preference->inst->match_goal;
+                    if ((pref->o_supported == true) && (pref->level != TOP_GOAL_LEVEL) &&
+                        (pref->inst->match_goal_level != TOP_GOAL_LEVEL) &&
+                        (pref->inst->match_goal_level < current_highest_level))
+                    {
+                        current_highest_level = pref->inst->match_goal_level;
+                        current_highest_goal = pref->inst->match_goal;
+                    }
                 }
-            }
-            /* Create a GDS for that level */
-            if (current_highest_goal && (current_highest_goal->id->gds == NIL))
-            {
-                create_gds_for_goal(thisAgent, w->preference->inst->match_goal);
-            }
-            /* Loop over all the preferences for this WME:
-             *   If the instantiation that lead to the preference has not been already explored
-             *         OR
-             *   If the instantiation is not an subgoal instantiation
-             *          for a chunk instantiation we are already exploring
-             *   Then
-             *      Add the instantiation to a list of instantiations that
-             *          will be explored in elaborate_gds().
-             */
-
-            for (pref = w->preference; pref != NIL; pref = pref->next)
-            {
-                if ((pref->inst->GDS_evaluated_already == false) && (pref->inst->match_goal_level == current_highest_level))
+                /* Create a GDS for that level */
+                if (current_highest_goal && (current_highest_goal->id->gds == NIL))
                 {
-                    uniquely_add_to_head_of_dll(thisAgent, pref->inst);
-                    pref->inst->GDS_evaluated_already = true;
+                    create_gds_for_goal(thisAgent, current_highest_goal);
                 }
-            }
+                /* Loop over all the preferences for this WME:
+                 *   If the instantiation that lead to the preference has not been already explored
+                 *         OR
+                 *   If the instantiation is not an subgoal instantiation
+                 *          for a chunk instantiation we are already exploring
+                 *   Then
+                 *      Add the instantiation to a list of instantiations that
+                 *          will be explored in elaborate_gds().
+                 */
 
-            if (thisAgent->parent_list_head)
-            {
-                elaborate_gds(thisAgent);
+                for (pref = w->preference; pref != NIL; pref = pref->next)
+                {
+                    if ((pref->inst->GDS_evaluated_already == false) && (pref->inst->match_goal_level == current_highest_level))
+                    {
+                        uniquely_add_to_head_of_dll(thisAgent, pref->inst);
+                        pref->inst->GDS_evaluated_already = true;
+                    }
+                }
+
+                if (thisAgent->parent_list_head)
+                {
+                    elaborate_gds(thisAgent);
+                }
             }
 
             #ifndef NO_TIMING_STUFF
@@ -2298,6 +2343,161 @@ void decide_non_context_slots(agent* thisAgent)
         s->changed = NIL;
         thisAgent->memoryManager->free_with_pool(MP_dl_cons, dc);
     }
+}
+
+bool preference_is_live_at(preference* pref, uint64_t max_inst_id)
+{
+    if (!pref)
+    {
+        return false;
+    }
+    if (pref->inst && (pref->inst->i_id > max_inst_id))
+    {
+        return false;
+    }
+    if (!pref->in_tm && (pref->retracted_after_i_id == UINT64_MAX) && pref->inst && (pref->inst->prod == NULL))
+    {
+        /* Architectural fake preference (e.g., impasse ^item WME) never enters TM */
+        return (pref->reference_count > 0);
+    }
+    if (max_inst_id == UINT64_MAX)
+    {
+        if (!pref->in_tm)
+        {
+            return false;
+        }
+        if (!pref->o_supported && pref->inst && pref->inst->prod &&
+            pref->inst->in_prod_instantiations && (pref->inst->rete_p_token == NIL))
+        {
+            return false;
+        }
+        return true;
+    }
+    return (max_inst_id <= pref->retracted_after_i_id);
+}
+
+preference* find_live_preference_for_wme(agent* thisAgent, wme* w, uint64_t max_inst_id, goal_stack_level target_level)
+{
+    if (!w)
+    {
+        return NIL;
+    }
+
+    auto resolve_for_level = [target_level](preference* p) -> preference*
+    {
+        if (p && (target_level > 0) && (p->level > target_level))
+        {
+            preference* clone = find_clone_for_level(p, target_level);
+            if (clone)
+            {
+                return clone;
+            }
+        }
+        return p;
+    };
+
+    if (w->preference && (w->preference->value == w->value) && preference_is_live_at(w->preference, max_inst_id))
+    {
+        return resolve_for_level(w->preference);
+    }
+
+    if (w->removed_from_wm)
+    {
+        return resolve_for_level(w->preference);
+    }
+
+    slot* s = (w->preference && w->preference->slot) ? w->preference->slot : find_slot(w->id, w->attr);
+    if (!s)
+    {
+        return resolve_for_level(w->preference);
+    }
+
+    preference* winner = NIL;
+    if (w->acceptable)
+    {
+        /* Mirrors do_acceptable_preference_wme_changes_for_slot */
+        for (preference* p = s->preferences[REQUIRE_PREFERENCE_TYPE]; p != NIL && !winner; p = p->next)
+        {
+            if ((p->value == w->value) && preference_is_live_at(p, max_inst_id))
+            {
+                winner = p;
+            }
+        }
+        for (preference* p = s->preferences[ACCEPTABLE_PREFERENCE_TYPE]; p != NIL && !winner; p = p->next)
+        {
+            if ((p->value == w->value) && preference_is_live_at(p, max_inst_id))
+            {
+                winner = p;
+            }
+        }
+    }
+    else if (s->isa_context_slot)
+    {
+        /* Mirrors run_preference_semantics for an installed context operator */
+        bool prohibited = false;
+        for (preference* rp = s->preferences[PROHIBIT_PREFERENCE_TYPE]; rp != NIL && !prohibited; rp = rp->next)
+        {
+            if ((rp->value == w->value) && preference_is_live_at(rp, max_inst_id))
+            {
+                prohibited = true;
+            }
+        }
+        if (!prohibited)
+        {
+            for (preference* p = s->preferences[REQUIRE_PREFERENCE_TYPE]; p != NIL && !winner; p = p->next)
+            {
+                if ((p->value == w->value) && preference_is_live_at(p, max_inst_id))
+                {
+                    winner = p;
+                }
+            }
+            if (!winner)
+            {
+                bool rejected = false;
+                for (preference* rp = s->preferences[REJECT_PREFERENCE_TYPE]; rp != NIL && !rejected; rp = rp->next)
+                {
+                    if ((rp->value == w->value) && preference_is_live_at(rp, max_inst_id))
+                    {
+                        rejected = true;
+                    }
+                }
+                if (!rejected)
+                {
+                    for (preference* p = s->preferences[ACCEPTABLE_PREFERENCE_TYPE]; p != NIL && !winner; p = p->next)
+                    {
+                        if ((p->value == w->value) && preference_is_live_at(p, max_inst_id))
+                        {
+                            winner = p;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    else
+    {
+        /* Mirrors run_non_context_preference_semantics */
+        bool rejected = false;
+        for (preference* rp = s->preferences[REJECT_PREFERENCE_TYPE]; rp != NIL && !rejected; rp = rp->next)
+        {
+            if ((rp->value == w->value) && preference_is_live_at(rp, max_inst_id))
+            {
+                rejected = true;
+            }
+        }
+        if (!rejected)
+        {
+            for (preference* p = s->preferences[ACCEPTABLE_PREFERENCE_TYPE]; p != NIL && !winner; p = p->next)
+            {
+                if ((p->value == w->value) && preference_is_live_at(p, max_inst_id))
+                {
+                    winner = p;
+                }
+            }
+        }
+    }
+
+    return winner ? resolve_for_level(winner) : resolve_for_level(w->preference);
 }
 
 /* ------------------------------------------------------------------
@@ -2892,7 +3092,8 @@ bool decide_context_slot(agent* thisAgent, Symbol* goal, slot* s, bool predict =
 
     if (!thisAgent->Decider->settings[DECIDER_WAIT_SNC]|| !(impasse_type == NO_CHANGE_IMPASSE_TYPE) || !(attribute_of_impasse == thisAgent->symbolManager->soarSymbols.state_symbol))
     {
-        create_new_context(thisAgent, attribute_of_impasse, impasse_type, true);
+        create_new_context(thisAgent, attribute_of_impasse, impasse_type,
+                           attribute_of_impasse == thisAgent->symbolManager->soarSymbols.operator_symbol);
         update_impasse_items(thisAgent, goal->id->lower_goal, candidates);
     }
 
@@ -3090,13 +3291,23 @@ void assert_new_preferences(agent* thisAgent, preference_list& bufdeallo)
             {
                 if (inst->prod)
                 {
+                    assert(inst->prod->p_node != NIL);
+                    assert(inst->rete_p_token != NIL);
+                    assert(inst->rete_p_token->a.p.inst == inst);
+                    assert((inst->rete_token == inst->rete_p_token->parent) && (inst->rete_wme == inst->rete_p_token->w));
                     inst->in_newly_created = false;
                     insert_at_head_of_dll(inst->prod->instantiations, inst, next, prev);
+                    inst->in_prod_instantiations = true;
                 }
                 else
                 {
+                    assert(inst->rete_p_token == NIL);
                     inst->in_ms = false;
                 }
+            }
+            else
+            {
+                assert(inst->rete_p_token == NIL);
             }
 
             if (thisAgent->trace_settings[TRACE_ASSERTIONS_SYSPARAM])
@@ -3127,10 +3338,17 @@ void assert_new_preferences(agent* thisAgent, preference_list& bufdeallo)
                     }
                     else
                     {
-                        // NLD: the preference was o-supported, at
-                        // the top state, and was asserting an acceptable
-                        // preference for a WME that was already
-                        // o-supported. hence unnecessary.
+                        // Rejected at TM entry (e.g. duplicate top-level o-pref or protected architectural module slot).
+                        // Splice out of any clone chain before deallocating so unasserted sibling clones are not freed early.
+                        if (pref->next_clone)
+                        {
+                            pref->next_clone->prev_clone = pref->prev_clone;
+                        }
+                        if (pref->prev_clone)
+                        {
+                            pref->prev_clone->next_clone = pref->next_clone;
+                        }
+                        pref->next_clone = pref->prev_clone = NIL;
 
                         preference_add_ref(pref);
                         preference_remove_ref(thisAgent, pref);
@@ -3160,9 +3378,18 @@ void assert_new_preferences(agent* thisAgent, preference_list& bufdeallo)
                     preference_remove_ref(thisAgent, pref);
                 }
             }
+
+            if (!inst->in_ms)
+            {
+                inst->in_newly_created = false;
+                if (!inst->in_newly_deleted)
+                {
+                    possibly_deallocate_instantiation(thisAgent, inst);
+                }
+            }
         }
     }
-    if (!thisAgent->Decider->settings[DECIDER_KEEP_TOP_OPREFS] && !thisAgent->newly_deleted_instantiations.empty())
+    if (!thisAgent->newly_deleted_instantiations.empty())
     {
         instantiation* lDeleteInst;
         for (auto iter = thisAgent->newly_deleted_instantiations.begin(); iter != thisAgent->newly_deleted_instantiations.end(); iter++)
@@ -3305,8 +3532,9 @@ void do_preference_phase(agent* thisAgent)
         bool assertionsExist = false;
         production* prod = 0;
         struct token_struct* tok = 0;
+        struct token_struct* p_tok = 0;
         wme* w = 0;
-        while (postpone_assertion(thisAgent, &prod, &tok, &w))
+        while (postpone_assertion(thisAgent, &prod, &tok, &w, &p_tok))
         {
             assertionsExist = true;
 
@@ -3321,7 +3549,7 @@ void do_preference_phase(agent* thisAgent)
             if (shouldCreateInstantiation(thisAgent, prod, tok, w))
             {
                 consume_last_postponed_assertion(thisAgent);
-                create_instantiation(thisAgent, prod, tok, w);
+                create_instantiation(thisAgent, prod, tok, w, p_tok);
             }
         }
 
@@ -3955,13 +4183,12 @@ void gds_invalid_so_remove_goal(agent* thisAgent, wme* w)
 
 void free_parent_list(agent* thisAgent)
 {
-    parent_inst* curr_pi;
-
-    for (curr_pi = thisAgent->parent_list_head;
-            curr_pi;
-            curr_pi = curr_pi->next)
+    parent_inst* curr_pi = thisAgent->parent_list_head;
+    while (curr_pi)
     {
+        parent_inst* next_pi = curr_pi->next;
         free(curr_pi);
+        curr_pi = next_pi;
     }
 
     thisAgent->parent_list_head = NIL;

@@ -13,6 +13,7 @@
 
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 typedef void* (*MessageFunction)(const char* pMessage, void* pMessageData);
 typedef struct Soar_Loaded_Library_struct
@@ -25,14 +26,11 @@ class EXPORT Soar_Instance
 {
     public:
 
-        static Soar_Instance& Get_Soar_Instance()
-        {
-            static Soar_Instance instance;
-            return instance;
-        }
+        static Soar_Instance& Get_Soar_Instance();
         ~Soar_Instance();
 
         void                        init_Soar_Instance(sml::Kernel* pKernel);
+        void                        Unregister_Kernel(sml::Kernel* pKernel);
 
         void                        Register_Library(sml::Kernel* pKernel, const char* pLibName, MessageFunction pMessageFunction);
         std::string                 Tcl_Message_Library(const char* pMessage);
@@ -70,6 +68,7 @@ class EXPORT Soar_Instance
         bool                        m_launched_by_unit_test;
         bool                        m_tcl_enabled;
 
+        std::vector<sml::Kernel*>*  m_activeKernels;
         std::unordered_map< std::string, sml::AgentSML*>* m_agent_table;
         std::unordered_map< std::string, Soar_Loaded_Library* >* m_loadedLibraries;
 };

@@ -37,8 +37,8 @@ bool SMem_Manager::CLI_add(const char* ltms_str, std::string** err_msg)
     str_to_ltm_map ltms;
     str_to_ltm_map::iterator c_old;
 
-    ltm_set newbies;
-    ltm_set::iterator c_new;
+    ltm_list newbies;
+    ltm_list::iterator c_new;
 
     // consume next token
     lexer.get_lexeme();
@@ -323,6 +323,11 @@ bool SMem_Manager::CLI_query(const char* ltms_str, std::string** err_msg, std::s
                             value = thisAgent->symbolManager->make_new_identifier((char) lexer.current_lexeme.string()[0], 1);
                             cue_ids[lexer.current_lexeme.string()] = value; //Keep track of created symbols for deletion later.
                         }
+                        else
+                        {
+                            value = value_iterator->second;
+                            thisAgent->symbolManager->symbol_add_ref(value);
+                        }
                         lexer.get_lexeme();
                     }
                     else
@@ -444,11 +449,13 @@ bool SMem_Manager::CLI_query(const char* ltms_str, std::string** err_msg, std::s
         for (s = root_cue_id->id->slots; s != NIL; s = s->next)
         {
             //Remove all wme's from the slot.
-            wme* delete_wme;
-            for (delete_wme = s->wmes; delete_wme != NIL; delete_wme = delete_wme->next)
+            wme* delete_wme = s->wmes;
+            while (delete_wme != NIL)
             {
+                wme* next_wme = delete_wme->next;
                 thisAgent->symbolManager->symbol_remove_ref(&delete_wme->value);
                 deallocate_wme(thisAgent, delete_wme);
+                delete_wme = next_wme;
             }
 
             s->wmes = NIL;
@@ -460,11 +467,13 @@ bool SMem_Manager::CLI_query(const char* ltms_str, std::string** err_msg, std::s
         for (s = negative_cues->id->slots; s != NIL; s = s->next)
         {
             //Remove all wme's from the slot.
-            wme* delete_wme;
-            for (delete_wme = s->wmes; delete_wme != NIL; delete_wme = delete_wme->next)
+            wme* delete_wme = s->wmes;
+            while (delete_wme != NIL)
             {
+                wme* next_wme = delete_wme->next;
                 thisAgent->symbolManager->symbol_remove_ref(&delete_wme->value);
                 deallocate_wme(thisAgent, delete_wme);
+                delete_wme = next_wme;
             }
 
             s->wmes = NIL;
@@ -849,8 +858,16 @@ Symbol* SMem_Manager::parse_constant_attr(soar::Lexeme* lexeme)
     return return_val;
 }
 
-bool SMem_Manager::parse_add_clause(soar::Lexer* lexer, str_to_ltm_map* str_to_LTMs, ltm_set* newbies)
+bool SMem_Manager::parse_add_clause(soar::Lexer* lexer, str_to_ltm_map* str_to_LTMs, ltm_list* newbies)
 {
+    auto add_newbie = [newbies](ltm_object* o)
+    {
+        if (std::find(newbies->begin(), newbies->end(), o) == newbies->end())
+        {
+            newbies->push_back(o);
+        }
+    };
+
     bool return_val = false;
 
     ltm_object* l_ltm = new ltm_object;
@@ -966,7 +983,7 @@ bool SMem_Manager::parse_add_clause(soar::Lexer* lexer, str_to_ltm_map* str_to_L
                             (*str_to_LTMs)[ temp_key ] = l_ltm_temp;
 
                             // definitely a new ltm
-                            newbies->insert(l_ltm_temp);
+                            add_newbie(l_ltm_temp);
 
                             // the new ltm is our parent for this set of values (or further dots)
                             l_ltm_intermediate_parent = l_ltm_temp;
@@ -1086,7 +1103,7 @@ bool SMem_Manager::parse_add_clause(soar::Lexer* lexer, str_to_ltm_map* str_to_L
                                                 //lexer->get_lexeme();
 
                                                 // possibly a newbie (could be a self-loop)
-                                                newbies->insert(l_ltm_temp);
+                                                add_newbie(l_ltm_temp);
                                             }
                                         }
 
@@ -1190,7 +1207,7 @@ bool SMem_Manager::parse_add_clause(soar::Lexer* lexer, str_to_ltm_map* str_to_L
         if (!(*p))
         {
             (*p) = l_ltm;
-            newbies->insert(l_ltm);
+            add_newbie(l_ltm);
         }
         else
         {
@@ -1234,7 +1251,7 @@ bool SMem_Manager::parse_add_clause(soar::Lexer* lexer, str_to_ltm_map* str_to_L
             }
 
             // contents are new
-            newbies->insert((*p));
+            add_newbie((*p));
 
             // deallocate
             deallocate_ltm(l_ltm);

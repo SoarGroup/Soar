@@ -136,7 +136,9 @@ void smem_statement_container::drop_tables(agent* new_agent)
     new_agent->SMem->DB->sql_execute("DROP TABLE IF EXISTS smem_likelihoods");
     new_agent->SMem->DB->sql_execute("DROP TABLE IF EXISTS smem_current_spread");
     new_agent->SMem->DB->sql_execute("DROP TABLE IF EXISTS smem_trajectory_num");
-    new_agent->SMem->DB->sql_execute("DROP TABLE IF EXISTS smem_current_context");
+    new_agent->SMem->DB->sql_execute("DROP TABLE IF EXISTS smem_constants_store");
+    new_agent->SMem->DB->sql_execute("DROP TABLE IF EXISTS smem_to_delete");
+    new_agent->SMem->DB->sql_execute("DROP TABLE IF EXISTS smem_invalid_parents");
     new_agent->SMem->DB->sql_execute("DROP TABLE IF EXISTS smem_committed_spread");
     new_agent->SMem->DB->sql_execute("DROP TABLE IF EXISTS smem_uncommitted_spread");
     new_agent->SMem->DB->sql_execute("DROP TABLE IF EXISTS smem_current_spread_activations");
@@ -1041,11 +1043,7 @@ void SMem_Manager::init_db()
 
             // cache_size
             {
-                std::string cache_sql("PRAGMA cache_size = ");
-                char* str = settings->cache_size->get_cstring();
-                cache_sql.append(str);
-                free(str);
-                str = NULL;
+                std::string cache_sql = "PRAGMA cache_size = " + settings->cache_size->get_string();
                 DB->sql_execute(cache_sql.c_str());
             }
 

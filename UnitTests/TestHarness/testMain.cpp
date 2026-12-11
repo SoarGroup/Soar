@@ -14,6 +14,10 @@
 #include <fstream>
 
 #include <signal.h>
+#if (defined(_WIN32) || defined(WIN32)) && defined(_DEBUG)
+#include <crtdbg.h>
+#include <stdlib.h>
+#endif
 
 #include "portability.h"
 
@@ -116,6 +120,15 @@ int main(int argc, char** argv)
     #if defined(_WIN32) || defined(WIN32)
     // Allows printing emoji ✅
     SetConsoleOutputCP(CP_UTF8);
+    #if defined(_DEBUG)
+    _set_error_mode(_OUT_TO_STDERR);
+    _CrtSetReportMode(_CRT_WARN, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_WARN, _CRTDBG_FILE_STDERR);
+    _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    #endif
     #endif
 
     for (int index = 1; index < argc; ++index)

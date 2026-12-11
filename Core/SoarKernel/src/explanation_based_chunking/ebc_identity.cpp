@@ -51,7 +51,11 @@ void Identity::touch()
 
 void Identity::clean_up_transient()
 {
-    if (new_var) thisAgent->symbolManager->symbol_remove_ref(&new_var);
+    if (new_var)
+    {
+        new_var->var->instantiated_sym = NULL;
+        thisAgent->symbolManager->symbol_remove_ref(&new_var);
+    }
     if (merged_identities) delete merged_identities;
     dirty = false;
     joined_identity = this;

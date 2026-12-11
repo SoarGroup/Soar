@@ -172,7 +172,6 @@ Repair_Manager::Repair_Manager(agent* myAgent, goal_stack_level  p_goal_level, u
 
 Repair_Manager::~Repair_Manager()
 {
-    thisAgent->explanationBasedChunker->clear_sti_variablization_map();
 }
 
 condition* Repair_Manager::make_condition_from_wme(wme* lWME)
@@ -221,6 +220,23 @@ void Repair_Manager::mark_states_WMEs_and_store_variablizations(condition* pCond
                 thisAgent->explanationBasedChunker->add_sti_variablization(lMatchedSym, lSym, lCond->data.tests.id_test->eq_test->inst_identity, lCond->data.tests.id_test->eq_test->chunk_inst_identity);
             }
 
+            /* Check if the attr element is an identifier or state */
+            lSym = lCond->data.tests.attr_test->eq_test->data.referent;
+            lMatchedSym = lSym->is_variable() ? lSym->var->instantiated_sym : NULL;
+
+            if (lSym->is_sti() && lSym->id->isa_goal)
+            {
+                lSym->tc_num = tc;
+            }
+            else if (lMatchedSym && lMatchedSym->is_sti() && lMatchedSym->id->isa_goal)
+            {
+                lMatchedSym->tc_num = tc;
+            }
+            if (lMatchedSym && lMatchedSym->is_sti())
+            {
+                thisAgent->explanationBasedChunker->add_sti_variablization(lMatchedSym, lSym, lCond->data.tests.attr_test->eq_test->inst_identity, lCond->data.tests.attr_test->eq_test->chunk_inst_identity);
+            }
+
             /* Check if the value element is a state */
             lSym = lCond->data.tests.value_test->eq_test->data.referent;
             lMatchedSym = lSym->is_variable() ? lSym->var->instantiated_sym : NULL;
@@ -235,7 +251,7 @@ void Repair_Manager::mark_states_WMEs_and_store_variablizations(condition* pCond
             }
             if (lMatchedSym && lMatchedSym->is_sti())
             {
-                thisAgent->explanationBasedChunker->add_sti_variablization(lMatchedSym, lSym, lCond->data.tests.value_test->eq_test->inst_identity, lCond->data.tests.id_test->eq_test->chunk_inst_identity);
+                thisAgent->explanationBasedChunker->add_sti_variablization(lMatchedSym, lSym, lCond->data.tests.value_test->eq_test->inst_identity, lCond->data.tests.value_test->eq_test->chunk_inst_identity);
             }
         }
     }
@@ -316,8 +332,8 @@ bool Explanation_Based_Chunker::reorder_and_validate_chunk()
         {
             thisAgent->outputManager->display_soar_feedback(thisAgent, ebc_progress_repairing, thisAgent->trace_settings[TRACE_CHUNKS_WARNINGS_SYSPARAM]);
 
-            Repair_Manager* lRepairManager = new Repair_Manager(thisAgent, m_results_match_goal_level, m_chunk_inst->i_id);
-            lRepairManager->repair_rule(m_lhs, unconnected_syms);
+            Repair_Manager lRepairManager(thisAgent, m_results_match_goal_level, m_chunk_inst->i_id);
+            lRepairManager.repair_rule(m_lhs, unconnected_syms);
 
             delete_ungrounded_symbol_list(thisAgent, &unconnected_syms);
             unconnected_syms = new matched_symbol_list();
@@ -455,5 +471,18 @@ void Explanation_Based_Chunker::remove_contradictory_tests_from_test(test* conju
             // Keep this test, move to next
             current_cons_ptr = &((*current_cons_ptr)->rest);
         }
+    }
+
+    if ((*conjunctive_test)->data.conjunct_list && ((*conjunctive_test)->data.conjunct_list->rest == NULL))
+    {
+        test old_conjunct = *conjunctive_test;
+        *conjunctive_test = static_cast<test>(old_conjunct->data.conjunct_list->first);
+        free_cons(thisAgent, old_conjunct->data.conjunct_list);
+        old_conjunct->data.conjunct_list = NULL;
+        deallocate_test(thisAgent, old_conjunct);
+    }
+    else if ((*conjunctive_test)->data.conjunct_list)
+    {
+        (*conjunctive_test)->eq_test = find_eq_test(*conjunctive_test);
     }
 }

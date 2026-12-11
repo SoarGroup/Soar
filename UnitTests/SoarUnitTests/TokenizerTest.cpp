@@ -391,3 +391,15 @@ void TokenizerTest::testTokenizer48()
 	CallData cd(rule.c_str(), 2, "sp", body);
 	evaluate(cd);
 }
+
+void TokenizerTest::testTokenizer49()
+{
+	CallData a("p (* ^content |iron bars|)");
+	a.addResult(4, "p", "(*", "^content", "|iron bars|)");
+	evaluate(a);
+
+	CallData b("p (* ^|attr #; two  spaces| |a\\|b|); run 1");
+	b.addResult(4, "p", "(*", "^|attr #; two  spaces|", "|a\\|b|)");
+	b.addResult(2, "run", "1");
+	evaluate(b);
+}

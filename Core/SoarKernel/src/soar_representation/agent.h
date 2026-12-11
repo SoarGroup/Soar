@@ -344,6 +344,7 @@ typedef struct EXPORT agent_struct
 
     /* production_being_fired -- during firing, points to the prod. being fired */
     production*         production_being_fired;
+    goal_stack_level    rhs_func_new_id_level;
 
     uint64_t            max_rhs_unbound_variables;
     Symbol**            rhs_variable_bindings;

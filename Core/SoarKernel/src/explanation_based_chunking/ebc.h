@@ -67,6 +67,7 @@ class Explanation_Based_Chunker
         void        reset_identity_counter()        {identity_counter = 0; };
         bool        is_learning_chunk()             { return (m_inst != NULL); };
         goal_stack_level get_inst_match_level();
+        preference* get_resolved_bt_trace(condition* cond);
 
         /* identity generation functions */
         uint64_t get_or_create_inst_identity_for_sym(Symbol* orig_var);
@@ -114,7 +115,8 @@ class Explanation_Based_Chunker
         void        add_sti_variablization(Symbol* pSym, Symbol* pVar, uint64_t pInstIdentity, uint64_t pInstCIdentity);
         void        sti_variablize_test(test pTest, bool generate_identity = true);
         void        sti_variablize_rhs_symbol(rhs_value &pRhs_val, bool generate_identity = true);
-        void        clear_sti_variablization_map() { m_sym_to_var_map->clear(); };
+        void        clear_sti_variablization_map();
+        bool        sti_variablization_map_empty() const { return m_sym_to_var_map->empty(); }
 
         void        variablize_rl_condition_list   (condition* top_cond);
         action*     variablize_rl_action        (action* pRLAction, struct token_struct* tok, wme* w, double & initial_value);
@@ -260,17 +262,22 @@ class Explanation_Based_Chunker
         /* Dependency analysis methods */
         void perform_dependency_analysis();
         void add_to_grounds(condition* cond);
-        void add_to_locals(condition* cond);
+        void add_to_locals(condition* cond, instantiation* enclosing_o_inst = NULL);
         void trace_locals();
-        void backtrace_through_instantiation(preference* pPref, condition* trace_cond, uint64_t bt_depth, BTSourceType bt_type);
-        void backtrace_through_OSK(cons* pOSKPref, uint64_t lExplainDepth = 0);
+        preference* resolve_cond_bt_trace(condition* cond, instantiation* enclosing_o_inst);
+        void backtrace_through_instantiation(preference* pPref, condition* trace_cond, uint64_t bt_depth, BTSourceType bt_type, instantiation* enclosing_o_inst = NULL);
+        void backtrace_through_OSK(cons* pOSKPref, uint64_t lExplainDepth = 0, instantiation* enclosing_o_inst = NULL);
         void report_local_negation(condition* c);
+
+        std::unordered_map<condition*, preference*>         m_bt_resolved_traces;
+        std::vector<std::pair<condition*, instantiation*>>  m_locals_o_inst_stack;
+        std::unordered_map<instantiation*, uint64_t>        m_inst_bt_max_ceiling;
 
         /* Identity analysis and unification methods */
         void join_identities(Identity* lFromJoinSet, Identity* lToJoinSet);
         void unify_lhs_rhs_connection(condition* lhs_cond, identity_set_quadruple &rhs_id_sets, const rhs_quadruple rhs_funcs);
         void check_for_singleton_unification(condition* pCond);
-        void check_for_constant_match_literalization(condition* pCond);
+        void check_for_constant_match_literalization(condition* pCond, uint64_t inst_id = 0);
         bool has_constant_match_test(test t);
         void literalize_constant_match_tests(test t, uint64_t inst_id);
         void literalize_RHS_function_args(const rhs_value rv, uint64_t inst_id);
@@ -284,8 +291,8 @@ class Explanation_Based_Chunker
 
         /* Variablization methods */
         void        variablize_rl_test(test t);
-        bool        variablize_test_by_lookup(test t, bool pSkipTopLevelEqualities);
-        void        variablize_tests_by_lookup(test t, bool pSkipTopLevelEqualities);
+        bool        variablize_test_by_lookup(test t, bool pSkipTopLevelEqualities, bool pPreserveSameTypeOnUngroundedSTI = false);
+        void        variablize_tests_by_lookup(test& t, bool pSkipTopLevelEqualities, bool pPreserveSameTypeOnUngroundedSTI = false);
         void        variablize_equality_tests(test t);
         void        variablize_condition_list   (condition* top_cond, bool pInNegativeCondition = false);
 
@@ -303,9 +310,10 @@ class Explanation_Based_Chunker
         void        reinstantiate_actions(action* pActionList);
         condition*  reinstantiate_current_rule();
 
+        test        get_any_positive_id_eq_test();
         void        update_identities_in_equality_tests(test t);
-        void        update_identities_in_tests_by_lookup(test t, bool pSkipTopLevelEqualities);
-        bool        update_identities_in_test_by_lookup(test t, bool pSkipTopLevelEqualities);
+        void        update_identities_in_tests_by_lookup(test& t, bool pSkipTopLevelEqualities, bool pPreserveSameTypeOnUngroundedSTI = false);
+        bool        update_identities_in_test_by_lookup(test t, bool pSkipTopLevelEqualities, bool pPreserveSameTypeOnUngroundedSTI = false);
         void        update_identities_in_condition_list(condition* top_cond, bool pInNegativeCondition = false);
         void        update_identities_in_rhs_value(const rhs_value pRhs_val);
         action*     convert_results_into_actions();

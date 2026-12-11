@@ -43,6 +43,7 @@ wme_list* SMem_Manager::get_direct_augs_of_id(Symbol* id, tc_number tc)
     wme_list* return_val = new wme_list;
 
     // augs only exist for identifiers
+    assert(id != NIL);
     if (id->is_sti())
     {
         if (tc != NIL)
@@ -57,10 +58,12 @@ wme_list* SMem_Manager::get_direct_augs_of_id(Symbol* id, tc_number tc)
             }
         }
 
+        // HACK (9.6.6a2): Skip identifier-valued attributes (#30) until SMem/EpMem
+        // support hyperedges; SMem schema currently assumes constant attribute_s_id.
         // impasse wmes
         for (w = id->id->impasse_wmes; w != NIL; w = w->next)
         {
-            if (!w->acceptable)
+            if (!w->acceptable && !w->attr->is_sti())
             {
                 return_val->push_back(w);
             }
@@ -69,12 +72,20 @@ wme_list* SMem_Manager::get_direct_augs_of_id(Symbol* id, tc_number tc)
         // input wmes
         for (w = id->id->input_wmes; w != NIL; w = w->next)
         {
-            return_val->push_back(w);
+            if (!w->attr->is_sti())
+            {
+                return_val->push_back(w);
+            }
         }
 
         // regular wmes
         for (s = id->id->slots; s != NIL; s = s->next)
         {
+            if (s->attr->is_sti())
+            {
+                continue;
+            }
+
             for (w = s->wmes; w != NIL; w = w->next)
             {
                 if (!w->acceptable)
@@ -161,6 +172,7 @@ void SMem_Manager::respond_to_cmd(bool store_only)
 
         // make sure this state has had some sort of change to the cmd
         // NOTE: we only care one-level deep!
+        assert(state->id->smem_info && state->id->smem_info->cmd_wme && state->id->smem_info->cmd_wme->value);
         new_cue = false;
         wme_count = 0;
         cmds = NIL;
@@ -246,10 +258,13 @@ void SMem_Manager::respond_to_cmd(bool store_only)
             // initialize command vars
             retrieve = NIL;
             query = NIL;
+            orquery.clear();
             negquery = NIL;
             math = NIL;
             store.clear();
             prohibit.clear();
+            update_LTI_Links = false;
+            link_to_ltm = true;
             path = blank_slate;
             depth = 1;
 
@@ -528,7 +543,7 @@ void SMem_Manager::respond_to_cmd(bool store_only)
 
                     for (sym_p = store.begin(); sym_p != store.end(); sym_p++)
                     {
-                        update((*sym_p), store_level, update_LTI_Links);
+                        update((*sym_p), store_level);
 
                         // status: success
                         add_triple_to_recall_buffer(meta_wmes, state->id->smem_info->result_wme->value, thisAgent->symbolManager->soarSymbols.smem_sym_success, (*sym_p));
@@ -649,6 +664,7 @@ void SMem_Manager::clear_result(Symbol* state)
         {
             remove_preference_from_tm(thisAgent, pref);
         }
+        preference_remove_ref(thisAgent, pref);
     }
 }
 
@@ -671,6 +687,10 @@ void SMem_Manager::reset(Symbol* state)
 
         // this will be called after prefs from goal are already removed,
         // so just clear out result stack
+        for (preference_list::iterator p_it = data->smem_wmes->begin(); p_it != data->smem_wmes->end(); ++p_it)
+        {
+            preference_remove_ref(thisAgent, *p_it);
+        }
         data->smem_wmes->clear();
 
         state = state->id->lower_goal;

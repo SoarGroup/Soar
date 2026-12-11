@@ -108,7 +108,7 @@ action* Explanation_Based_Chunker::convert_results_into_actions()
     return returnAction;
 }
 
-bool Explanation_Based_Chunker::update_identities_in_test_by_lookup(test t, bool pSkipTopLevelEqualities)
+bool Explanation_Based_Chunker::update_identities_in_test_by_lookup(test t, bool pSkipTopLevelEqualities, bool pPreserveSameTypeOnUngroundedSTI)
 {
     if (pSkipTopLevelEqualities && (t->type == EQUALITY_TEST)) return true;
 
@@ -128,17 +128,45 @@ bool Explanation_Based_Chunker::update_identities_in_test_by_lookup(test t, bool
         t->inst_identity = LITERAL_VALUE;
         t->chunk_inst_identity = LITERAL_VALUE;
         clear_test_identity(thisAgent, t);
-        return false;
     }
 
-    return (t->inst_identity != LITERAL_VALUE);
+    if (!test_has_referent(t) || !t->data.referent->is_sti())
+    {
+        return true;
+    }
+
+    /* Grounded superstate STIs (at or above m_goal_level) remain valid in justifications even when
+     * literalized or when identity tracking is disabled under `chunk never`. */
+    if (t->data.referent->id->level <= m_goal_level)
+    {
+        return true;
+    }
+
+    /* For SAME_TYPE_TEST (<=>) against an ungrounded substate STI in negated/NCC conditions,
+     * preserve identifier-type semantics by rebinding directly to the grounded superstate STI. */
+    Symbol* groundedGoal = (m_inst && m_inst->match_goal && m_inst->match_goal->id->higher_goal)
+                           ? m_inst->match_goal->id->higher_goal
+                           : thisAgent->top_state;
+    if (pPreserveSameTypeOnUngroundedSTI && (t->type == SAME_TYPE_TEST) && groundedGoal)
+    {
+        thisAgent->symbolManager->symbol_remove_ref(&t->data.referent);
+        t->data.referent = groundedGoal;
+        thisAgent->symbolManager->symbol_add_ref(t->data.referent);
+        t->inst_identity = LITERAL_VALUE;
+        t->chunk_inst_identity = LITERAL_VALUE;
+        return true;
+    }
+
+    return false;
 }
 
-void Explanation_Based_Chunker::update_identities_in_tests_by_lookup(test t, bool pSkipTopLevelEqualities)
+void Explanation_Based_Chunker::update_identities_in_tests_by_lookup(test& t, bool pSkipTopLevelEqualities, bool pPreserveSameTypeOnUngroundedSTI)
 {
 
     cons* c;
     test tt;
+
+    if (!t) return;
 
     if (t->type == CONJUNCTIVE_TEST)
     {
@@ -150,7 +178,8 @@ void Explanation_Based_Chunker::update_identities_in_tests_by_lookup(test t, boo
             {
                 if (tt->data.referent->is_sti())
                 {
-                    if (!update_identities_in_test_by_lookup(tt, pSkipTopLevelEqualities))
+                    if (!update_identities_in_test_by_lookup(tt, pSkipTopLevelEqualities, pPreserveSameTypeOnUngroundedSTI) &&
+                        (tt->type != EQUALITY_TEST))
                     {
                         c = delete_test_from_conjunct(thisAgent, &t, c);
                         continue;
@@ -158,17 +187,25 @@ void Explanation_Based_Chunker::update_identities_in_tests_by_lookup(test t, boo
                 }
                 else if (tt->identity && !tt->data.referent->is_variable())
                 {
-                    update_identities_in_test_by_lookup(tt, pSkipTopLevelEqualities);
+                    update_identities_in_test_by_lookup(tt, pSkipTopLevelEqualities, pPreserveSameTypeOnUngroundedSTI);
                 }
             }
             c = c->rest;
         }
+        if (t && (t->type == CONJUNCTIVE_TEST) && t->data.conjunct_list && (t->data.conjunct_list->rest == NULL))
+        {
+            test old_conjunct = t;
+            t = static_cast<test>(old_conjunct->data.conjunct_list->first);
+            free_cons(thisAgent, old_conjunct->data.conjunct_list);
+            old_conjunct->data.conjunct_list = NULL;
+            deallocate_test(thisAgent, old_conjunct);
+        }
     }
     else
     {
-        if (test_has_referent(t) && t->identity)
+        if (test_has_referent(t) && (t->identity || (pPreserveSameTypeOnUngroundedSTI && t->data.referent->is_sti())))
         {
-            update_identities_in_test_by_lookup(t, pSkipTopLevelEqualities);
+            update_identities_in_test_by_lookup(t, pSkipTopLevelEqualities, pPreserveSameTypeOnUngroundedSTI);
         }
     }
 }
@@ -214,17 +251,17 @@ void Explanation_Based_Chunker::update_identities_in_condition_list(condition* t
         if (cond->type == POSITIVE_CONDITION)
         {
             if ((cond->data.tests.id_test->type == CONJUNCTIVE_TEST) || pInNegativeCondition)
-                update_identities_in_tests_by_lookup(cond->data.tests.id_test, !pInNegativeCondition);
+                update_identities_in_tests_by_lookup(cond->data.tests.id_test, !pInNegativeCondition, false);
             if ((cond->data.tests.attr_test->type == CONJUNCTIVE_TEST) || pInNegativeCondition)
-                update_identities_in_tests_by_lookup(cond->data.tests.attr_test, !pInNegativeCondition);
+                update_identities_in_tests_by_lookup(cond->data.tests.attr_test, !pInNegativeCondition, pInNegativeCondition);
             if ((cond->data.tests.value_test->type == CONJUNCTIVE_TEST) || pInNegativeCondition)
-                update_identities_in_tests_by_lookup(cond->data.tests.value_test, !pInNegativeCondition);
+                update_identities_in_tests_by_lookup(cond->data.tests.value_test, !pInNegativeCondition, pInNegativeCondition);
         }
         else if (cond->type == NEGATIVE_CONDITION)
         {
-            update_identities_in_tests_by_lookup(cond->data.tests.id_test, !pInNegativeCondition);
-            update_identities_in_tests_by_lookup(cond->data.tests.attr_test, !pInNegativeCondition);
-            update_identities_in_tests_by_lookup(cond->data.tests.value_test, !pInNegativeCondition);
+            update_identities_in_tests_by_lookup(cond->data.tests.id_test, !pInNegativeCondition, false);
+            update_identities_in_tests_by_lookup(cond->data.tests.attr_test, !pInNegativeCondition, true);
+            update_identities_in_tests_by_lookup(cond->data.tests.value_test, !pInNegativeCondition, true);
         }
         else if (cond->type == CONJUNCTIVE_NEGATION_CONDITION)
         {

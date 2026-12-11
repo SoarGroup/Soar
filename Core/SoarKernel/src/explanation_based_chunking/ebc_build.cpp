@@ -188,6 +188,7 @@ void Explanation_Based_Chunker::add_results_if_needed(Symbol* pSym, preference* 
             /* --- scan through all preferences and wmes for all slots for this id --- */
             for (w = pSym->id->input_wmes; w != NIL; w = w->next)
             {
+                add_results_if_needed(w->attr, w->preference, w->preference ? ATTR_ELEMENT : NO_ELEMENT);
                 add_results_if_needed(w->value, w->preference, w->preference ? VALUE_ELEMENT : NO_ELEMENT);
             }
             for (s = pSym->id->slots; s != NIL; s = s->next)
@@ -198,6 +199,7 @@ void Explanation_Based_Chunker::add_results_if_needed(Symbol* pSym, preference* 
                 }
                 for (w = s->wmes; w != NIL; w = w->next)
                 {
+                    add_results_if_needed(w->attr, w->preference, w->preference ? ATTR_ELEMENT : NO_ELEMENT);
                     add_results_if_needed(w->value, w->preference, w->preference ? VALUE_ELEMENT : NO_ELEMENT);
                 }
             } /* end of for slots loop */
@@ -616,8 +618,10 @@ void Explanation_Based_Chunker::remove_chunk_instantiation()
 {
     preference* lNext, *lResultPref;
 
+    unlink_inst_from_p_token(m_chunk_inst);
+    m_chunk_inst->in_prod_instantiations = false;
     excise_production(thisAgent, m_chunk_inst->prod, false, true);
-    if (m_rule_type == ebc_chunk)
+    if (m_chunk_inst->prod)
         production_remove_ref(thisAgent, m_chunk_inst->prod);
     m_chunk_inst->prod = NULL;
     m_chunk_inst->in_ms = false;
@@ -887,6 +891,7 @@ void Explanation_Based_Chunker::learn_rule_from_instance(instantiation* inst, in
         m_rhs = variablize_results_into_actions();
     } else {
         update_identities_in_condition_list(m_lhs);
+        merge_conditions();
         m_rhs = convert_results_into_actions();
     }
 
@@ -1008,6 +1013,17 @@ void Explanation_Based_Chunker::clean_up (uint64_t pClean_up_id, soar_timer* pTi
     thisAgent->explanationMemory->end_chunk_record();
     if (m_chunk_inst)
     {
+        if (m_chunk_inst->bt_trace_overrides)
+        {
+            for (const auto& kv : *m_chunk_inst->bt_trace_overrides)
+            {
+                if (kv.second) preference_remove_ref(thisAgent, kv.second);
+            }
+            delete m_chunk_inst->bt_trace_overrides;
+            m_chunk_inst->bt_trace_overrides = NULL;
+        }
+        unlink_inst_from_p_token(m_chunk_inst);
+        m_chunk_inst->in_prod_instantiations = false;
         thisAgent->memoryManager->free_with_pool(MP_instantiation, m_chunk_inst);
         m_chunk_inst = NULL;
     }
@@ -1030,12 +1046,15 @@ void Explanation_Based_Chunker::clean_up (uint64_t pClean_up_id, soar_timer* pTi
     m_rule_type                         = ebc_no_rule;
 
     clear_symbol_identity_map();
+    clear_sti_variablization_map();
+    m_bt_resolved_traces.clear();
+    m_locals_o_inst_stack.clear();
+    m_inst_bt_max_ceiling.clear();
     if (ebc_settings[SETTING_EBC_LEARNING_ON])
     {
         clear_id_to_identity_map();
         clean_up_identities();
         clear_cached_constraints();
-        clear_sti_variablization_map();
     }
     #if !defined(NO_TIMING_STUFF) && defined(DETAILED_TIMING_STATS)
     pTimer->stop();

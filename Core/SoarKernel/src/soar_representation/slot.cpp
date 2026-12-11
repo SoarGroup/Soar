@@ -88,11 +88,14 @@ slot* make_slot(agent* thisAgent, Symbol* id, Symbol* attr)
     for (i = 0; i < NUM_PREFERENCE_TYPES; i++)
     {
         s->preferences[i] = NIL;
+        s->preferences_tail[i] = NIL;
+        s->preferences_cursor[i] = NIL;
     }
 
     s->impasse_type = NONE_IMPASSE_TYPE;
     s->impasse_id = NIL;
     s->acceptable_preference_wmes = NIL;
+    s->isa_module_slot = false;
     s->marked_for_possible_removal = false;
 
     s->wma_val_references = NIL;

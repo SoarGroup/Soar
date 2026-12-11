@@ -27,6 +27,7 @@
 #include "xml.h"
 
 #include <cassert>
+#include <mutex>
 #include <sstream>
 #include <stdlib.h>
 
@@ -952,7 +953,7 @@ bool any_i_assertions_or_retractions_ready(agent* thisAgent)
  * restore_postponed_assertions: replaces the postponed assertions back on
  * the assertion lists.
  */
-bool postpone_assertion(agent* thisAgent, production** prod, struct token_struct** tok, wme** w)
+bool postpone_assertion(agent* thisAgent, production** prod, struct token_struct** tok, wme** w, struct token_struct** p_tok)
 {
     ms_change* msc = NIL;
 
@@ -970,6 +971,7 @@ bool postpone_assertion(agent* thisAgent, production** prod, struct token_struct
             }
 
             msc = thisAgent->active_goal->id->ms_o_assertions;
+            assert(msc->which_assert_list == O_LIST);
             remove_from_dll(thisAgent->ms_o_assertions, msc, next, prev);
             remove_from_dll(thisAgent->active_goal->id->ms_o_assertions,
                             msc, next_in_level, prev_in_level);
@@ -984,6 +986,7 @@ bool postpone_assertion(agent* thisAgent, production** prod, struct token_struct
             }
 
             msc = thisAgent->active_goal->id->ms_i_assertions;
+            assert(msc->which_assert_list == I_LIST);
             remove_from_dll(thisAgent->ms_i_assertions, msc, next, prev);
             remove_from_dll(thisAgent->active_goal->id->ms_i_assertions,
                             msc, next_in_level, prev_in_level);
@@ -1023,8 +1026,13 @@ bool postpone_assertion(agent* thisAgent, production** prod, struct token_struct
     *prod = msc->p_node->b.p.prod;
     *tok = msc->tok;
     *w = msc->w;
+    if (p_tok)
+    {
+        *p_tok = msc->p_node_tok;
+    }
 
     // save the assertion on the postponed list
+    msc->is_postponed = true;
     insert_at_head_of_dll(thisAgent->postponed_assertions, msc, next, prev);
 
     return true;
@@ -1038,6 +1046,14 @@ void consume_last_postponed_assertion(agent* thisAgent)
 
     // get the most recently postponed assertion
     remove_from_dll(thisAgent->postponed_assertions, msc, next, prev);
+    msc->is_postponed = false;
+
+    if (msc->p_node_tok)
+    {
+        assert(msc->p_node_tok->a.p.msc == msc);
+        msc->p_node_tok->a.p.msc = NIL;
+        msc->p_node_tok = NIL;
+    }
 
     // kill it
     thisAgent->memoryManager->free_with_pool(MP_ms_change, msc);
@@ -1052,6 +1068,7 @@ void restore_postponed_assertions(agent* thisAgent)
 
         // get the most recently postponed assertion
         remove_from_dll(thisAgent->postponed_assertions, msc, next, prev);
+        msc->is_postponed = false;
 
         assert(msc != NIL);
 
@@ -1061,8 +1078,9 @@ void restore_postponed_assertions(agent* thisAgent)
 
         assert(thisAgent->active_goal);
 
-        if (thisAgent->FIRING_TYPE == PE_PRODS)
+        if (msc->which_assert_list == O_LIST)
         {
+            assert(thisAgent->FIRING_TYPE == PE_PRODS);
             insert_at_head_of_dll(thisAgent->active_goal->id->ms_o_assertions,
                                   msc, next_in_level, prev_in_level);
             insert_at_head_of_dll(thisAgent->ms_o_assertions, msc, next, prev);
@@ -1070,6 +1088,8 @@ void restore_postponed_assertions(agent* thisAgent)
         else
         {
             // IE
+            assert(msc->which_assert_list == I_LIST);
+            assert(thisAgent->FIRING_TYPE != PE_PRODS);
             insert_at_head_of_dll(thisAgent->active_goal->id->ms_i_assertions,
                                   msc, next_in_level, prev_in_level);
             insert_at_head_of_dll(thisAgent->ms_i_assertions, msc, next, prev);
@@ -1462,7 +1482,8 @@ void add_wme_to_rete(agent* thisAgent, wme* w)
     w->epmem_id = EPMEM_NODEID_BAD;
     w->epmem_valid = NIL;
     {
-        if (thisAgent->EpMem->epmem_db->get_status() == soar_module::connected)
+        // HACK (9.6.6a2): Skip identifier-valued attributes (#30) in EpMem until hyperedge support lands.
+        if ((thisAgent->EpMem->epmem_db->get_status() == soar_module::connected) && !w->attr->is_sti())
         {
             // if identifier-valued and short-term, known value
             if ((w->value->symbol_type == IDENTIFIER_SYMBOL_TYPE) &&
@@ -1489,17 +1510,21 @@ void add_wme_to_rete(agent* thisAgent, wme* w)
 
 inline void _epmem_remove_wme(agent* thisAgent, wme* w)
 {
+    // HACK (9.6.6a2): Identifier-valued attributes (#30) are excluded from EpMem until hyperedge support lands.
+    if (w->attr->is_sti())
+    {
+        return;
+    }
+
     bool was_encoded = false;
 
     if (w->value->symbol_type == IDENTIFIER_SYMBOL_TYPE)
     {
-        bool lti = (w->value->id->LTI_ID != NIL);
-
         if ((w->epmem_id != EPMEM_NODEID_BAD) && (w->epmem_valid == thisAgent->EpMem->epmem_validation))
         {
             was_encoded = true;
 
-            (*thisAgent->EpMem->epmem_edge_removals)[ std::make_pair(w->epmem_id,static_cast<int64_t>((lti ? w->value->id->LTI_ID : 0))) ] = true;
+            (*thisAgent->EpMem->epmem_edge_removals)[ w->epmem_id ] = true;
 
 #ifdef DEBUG_EPMEM_WME_ADD
             fprintf(stderr, "   wme destroyed: %d %d %d\n",
@@ -3547,11 +3572,13 @@ bool same_rhs(action* rhs1, action* rhs2, bool rl_chunk_stop)
     {
         if (a1->type == FUNCALL_ACTION)
         {
-            if (a2->type == FUNCALL_ACTION)
+            if ((a2->type != FUNCALL_ACTION) || !rhs_values_equal(a1->value, a2->value))
             {
-                return rhs_values_equal(a1->value, a2->value);
+                return false;
             }
-            return false;
+            a1 = a1->next;
+            a2 = a2->next;
+            continue;
         }
         if (a1->preference_type != a2->preference_type)
         {
@@ -3782,7 +3809,9 @@ byte add_production_to_rete(agent* thisAgent, production* p, condition* lhs_top,
         {
             continue;
         }
-        if (!ignore_rhs && !same_rhs(p_node->b.p.prod->action_list, p->action_list, thisAgent->RL->rl_params->chunk_stop->get_value() == on))
+        bool lRLChunkStop = (thisAgent->RL->rl_params->chunk_stop->get_value() == on) &&
+                            (p->type == CHUNK_PRODUCTION_TYPE);
+        if (!ignore_rhs && !same_rhs(p_node->b.p.prod->action_list, p->action_list, lRLChunkStop))
         {
             continue;
         }
@@ -3882,9 +3911,14 @@ byte add_production_to_rete(agent* thisAgent, production* p, condition* lhs_top,
     if (refracted_inst)
     {
         insert_at_head_of_dll(p->instantiations, refracted_inst, next, prev);
+        refracted_inst->in_prod_instantiations = true;
+        unlink_inst_from_p_token(refracted_inst);
         refracted_inst->rete_token = NIL;
         refracted_inst->rete_wme = NIL;
         thisAgent->memoryManager->allocate_with_pool(MP_ms_change, &msc);
+        msc->p_node_tok = NIL;
+        msc->which_assert_list = NO_ASSERT_LIST;
+        msc->is_postponed = false;
         msc->inst = refracted_inst;
         msc->p_node = p_node;
         /* Because the RETE 'artificially' refracts this instantiation (ie, it is
@@ -3924,6 +3958,7 @@ byte add_production_to_rete(agent* thisAgent, production* p, condition* lhs_top,
     else
     {
         remove_from_dll(p->instantiations, refracted_inst, next, prev);
+        refracted_inst->in_prod_instantiations = false;
         if (p_node->b.p.tentative_retractions)
         {
             production_addition_result = REFRACTED_INST_DID_NOT_MATCH;
@@ -4418,9 +4453,11 @@ inline bool match_left_and_right(agent* thisAgent, rete_test* _rete_test,
 #define numcmp(x,y) (((x) < (y)) ? -1 : (((x) > (y)) ? 1 : 0))
 
 /* return -1, 0, or 1 if s1 is less than, equal to, or greater than s2,
- * respectively
+ * respectively, or SYM_INCOMPARABLE (2) if the symbol types cannot be ordered
  */
-inline int64_t compare_symbols(Symbol* s1, Symbol* s2)
+#define SYM_INCOMPARABLE 2
+
+inline int compare_symbols(Symbol* s1, Symbol* s2)
 {
     switch (s1->symbol_type)
     {
@@ -4428,11 +4465,11 @@ inline int64_t compare_symbols(Symbol* s1, Symbol* s2)
             switch (s2->symbol_type)
             {
                 case INT_CONSTANT_SYMBOL_TYPE:
-                    return s1->ic->value - s2->ic->value;
+                    return numcmp(s1->ic->value, s2->ic->value);
                 case FLOAT_CONSTANT_SYMBOL_TYPE:
                     return numcmp(s1->ic->value, s2->fc->value);
                 default:
-                    return -1;
+                    return SYM_INCOMPARABLE;
             }
         case FLOAT_CONSTANT_SYMBOL_TYPE:
             switch (s2->symbol_type)
@@ -4442,15 +4479,18 @@ inline int64_t compare_symbols(Symbol* s1, Symbol* s2)
                 case FLOAT_CONSTANT_SYMBOL_TYPE:
                     return numcmp(s1->fc->value, s2->fc->value);
                 default:
-                    return -1;
+                    return SYM_INCOMPARABLE;
             }
         case STR_CONSTANT_SYMBOL_TYPE:
             switch (s2->symbol_type)
             {
                 case STR_CONSTANT_SYMBOL_TYPE:
-                    return strcmp(s1->sc->name, s2->sc->name);
+                {
+                    int c = strcmp(s1->sc->name, s2->sc->name);
+                    return (c > 0) - (c < 0);
+                }
                 default:
-                    return -1;
+                    return SYM_INCOMPARABLE;
             }
         case IDENTIFIER_SYMBOL_TYPE:
             switch (s2->symbol_type)
@@ -4458,17 +4498,17 @@ inline int64_t compare_symbols(Symbol* s1, Symbol* s2)
                 case IDENTIFIER_SYMBOL_TYPE:
                     if (s1->id->name_letter == s2->id->name_letter)
                     {
-                        return static_cast<int64_t>(s1->id->name_number - s2->id->name_number);
+                        return numcmp(s1->id->name_number, s2->id->name_number);
                     }
                     else
                     {
                         return numcmp(s1->id->name_letter, s2->id->name_letter);
                     }
                 default:
-                    return -1;
+                    return SYM_INCOMPARABLE;
             }
         default:
-            return -1;
+            return SYM_INCOMPARABLE;
     }
 }
 
@@ -4557,7 +4597,7 @@ bool constant_greater_rete_test_routine(agent* /*thisAgent*/, rete_test* rt, tok
 
     s1 = field_from_wme(w, rt->right_field_num);
     s2 = rt->data.constant_referent;
-    return static_cast<bool>(compare_symbols(s1, s2) > 0);
+    return static_cast<bool>(compare_symbols(s2, s1) < 0);
 }
 
 bool constant_less_or_equal_rete_test_routine(agent* /*thisAgent*/, rete_test* rt, token* /*left*/,
@@ -4577,7 +4617,7 @@ bool constant_greater_or_equal_rete_test_routine(agent* /*thisAgent*/, rete_test
 
     s1 = field_from_wme(w, rt->right_field_num);
     s2 = rt->data.constant_referent;
-    return static_cast<bool>(compare_symbols(s1, s2) >= 0);
+    return static_cast<bool>(compare_symbols(s2, s1) <= 0);
 }
 
 bool constant_same_type_rete_test_routine(agent* /*thisAgent*/, rete_test* rt, token* /*left*/,
@@ -4706,7 +4746,7 @@ bool variable_greater_rete_test_routine(agent* /*thisAgent*/, rete_test* rt, tok
     }
     s2 = field_from_wme(w, rt->data.variable_referent.field_num);
 
-    return static_cast<bool>(compare_symbols(s1, s2) > 0);
+    return static_cast<bool>(compare_symbols(s2, s1) < 0);
 }
 
 bool variable_less_or_equal_rete_test_routine(agent* /*thisAgent*/, rete_test* rt, token* left,
@@ -4752,7 +4792,7 @@ bool variable_greater_or_equal_rete_test_routine(agent* /*thisAgent*/, rete_test
     }
     s2 = field_from_wme(w, rt->data.variable_referent.field_num);
 
-    return static_cast<bool>(compare_symbols(s1, s2) >= 0);
+    return static_cast<bool>(compare_symbols(s2, s1) <= 0);
 }
 
 bool variable_same_type_rete_test_routine(agent* /*thisAgent*/, rete_test* rt, token* left,
@@ -5879,6 +5919,8 @@ void p_node_left_addition(agent* thisAgent, rete_node* node, token* tok, wme* w)
     token_added(node);
     thisAgent->memoryManager->allocate_with_pool(MP_token, &New);
     new_left_token(New, node, tok, w);
+    New->a.p.msc = NIL;
+    New->a.p.inst = NIL;
 
     /* --- check for match in tentative_retractions --- */
     match_found = false;
@@ -5930,6 +5972,14 @@ void p_node_left_addition(agent* thisAgent, rete_node* node, token* tok, wme* w)
     {
         msc->inst->rete_token = tok;
         msc->inst->rete_wme = w;
+        link_inst_to_p_token(msc->inst, New);
+        for (preference* pref = msc->inst->preferences_generated; pref != NIL; pref = pref->inst_next)
+        {
+            if (pref->in_tm)
+            {
+                pref->retracted_after_i_id = UINT64_MAX;
+            }
+        }
         remove_from_dll(node->b.p.tentative_retractions, msc, next_of_node, prev_of_node);
         remove_from_dll(thisAgent->ms_retractions, msc, next, prev);
         if (msc->goal)
@@ -5960,10 +6010,13 @@ void p_node_left_addition(agent* thisAgent, rete_node* node, token* tok, wme* w)
     /* --- no match found, so add new assertion --- */
 
     thisAgent->memoryManager->allocate_with_pool(MP_ms_change, &msc);
+    msc->p_node_tok = New;
+    New->a.p.msc = msc;
     msc->tok = tok;
     msc->w = w;
     msc->p_node = node;
     msc->inst = NIL;  /* just for safety */
+    msc->is_postponed = false;
     /* initialize goal regardless of run mode */
     msc->level = NO_WME_LEVEL;
     msc->goal = NIL;
@@ -6040,9 +6093,10 @@ void p_node_left_addition(agent* thisAgent, rete_node* node, token* tok, wme* w)
             examine all the different matches for this productions
             */
 
-            for (OPERAND_curr_tok = node->a.np.tokens;
+            /* Only the WMEs of this new match decide its support. */
+            for (OPERAND_curr_tok = New;
                     OPERAND_curr_tok != NIL;
-                    OPERAND_curr_tok = OPERAND_curr_tok->next_of_node)
+                    OPERAND_curr_tok = NIL)
             {
 
                 /* i'll need to make two passes over each set of wmes that
@@ -6160,10 +6214,9 @@ void p_node_left_addition(agent* thisAgent, rete_node* node, token* tok, wme* w)
                                 add_to_growable_string(thisAgent, &gs, node->b.p.prod->name->to_string(true));
                                 xml_generate_warning(thisAgent, text_of_growable_string(gs));
                                 free_growable_string(thisAgent, gs);
-
-                                prod_type = IE_PRODS;
-                                break;
                             }
+                            prod_type = IE_PRODS;
+                            break;
                         }
                     }
                 }  /* end for pass =  */
@@ -6186,9 +6239,9 @@ void p_node_left_addition(agent* thisAgent, rete_node* node, token* tok, wme* w)
 
     if (prod_type == PE_PRODS)
     {
+        msc->which_assert_list = O_LIST;
         insert_at_head_of_dll(thisAgent->ms_o_assertions, msc, next, prev);
         insert_at_head_of_dll(msc->goal->id->ms_o_assertions, msc, next_in_level, prev_in_level);
-        node->b.p.prod->OPERAND_which_assert_list = O_LIST;
 
         if (thisAgent->trace_settings[TRACE_ASSERTIONS_SYSPARAM])
         {
@@ -6201,9 +6254,9 @@ void p_node_left_addition(agent* thisAgent, rete_node* node, token* tok, wme* w)
 
     else
     {
+        msc->which_assert_list = I_LIST;
         insert_at_head_of_dll(thisAgent->ms_i_assertions, msc, next, prev);
         insert_at_head_of_dll(msc->goal->id->ms_i_assertions, msc, next_in_level, prev_in_level);
-        node->b.p.prod->OPERAND_which_assert_list = I_LIST;
 
         if (thisAgent->trace_settings[TRACE_ASSERTIONS_SYSPARAM])
         {
@@ -6249,68 +6302,118 @@ void p_node_left_addition(agent* thisAgent, rete_node* node, token* tok, wme* w)
      and add it to tentative_retractions.
 ---------------------------------------------------------------------- */
 
-/* BUGBUG shouldn't need to pass in both tok and w -- should have the
-   p-node's token get passed in instead, and have it point to the
-   corresponding instantiation structure. */
+void link_inst_to_p_token(struct instantiation_struct* inst, token* p_tok)
+{
+    assert(inst != NIL);
+    assert(p_tok != NIL);
+    assert(inst->rete_p_token == NIL);
+    assert(p_tok->a.p.msc == NIL);
+    assert(p_tok->a.p.inst == NIL);
+    assert((inst->rete_token == p_tok->parent) && (inst->rete_wme == p_tok->w));
+    inst->rete_p_token = p_tok;
+    p_tok->a.p.inst = inst;
+}
 
-void p_node_left_removal(agent* thisAgent, rete_node* node, token* tok, wme* w)
+void unlink_inst_from_p_token(struct instantiation_struct* inst)
+{
+    if (inst->rete_p_token)
+    {
+        assert(inst->rete_p_token->a.p.inst == inst);
+        inst->rete_p_token->a.p.inst = NIL;
+        inst->rete_p_token = NIL;
+    }
+}
+
+void p_node_left_removal(agent* thisAgent, rete_node* node, token* p_tok)
 {
     ms_change* msc;
     instantiation* inst;
 
     activation_entry_sanity_check();
 
-    /* --- check for match in tentative_assertions --- */
-    for (msc = node->b.p.tentative_assertions; msc != NIL; msc = msc->next_of_node)
+    /* --- O(1) lookup via the p-node token's direct assertion/instantiation links --- */
+    assert(!(p_tok->a.p.msc && p_tok->a.p.inst));
+    msc = p_tok->a.p.msc;
+    if (msc != NIL)
     {
-        if ((msc->tok == tok) && (msc->w == w))
+        assert(msc->p_node_tok == p_tok);
+        assert((msc->tok == p_tok->parent) && (msc->w == p_tok->w));
+        p_tok->a.p.msc = NIL;
+        msc->p_node_tok = NIL;
+
+        // :interrupt
+        if (node->b.p.prod->interrupt > 1)
+        {
+            node->b.p.prod->interrupt--;
+            thisAgent->stop_soar = false;
+            if (thisAgent->trace_settings[TRACE_ASSERTIONS_SYSPARAM])
+            {
+                thisAgent->outputManager->printa_sf(thisAgent, "RETRACTION (1) reset interrupt to READY -- (Interrupt, Stop) to (%d, %d)\n", static_cast<int64_t>(node->b.p.prod->interrupt), static_cast<int64_t>(thisAgent->stop_soar));
+            }
+        }
+
+        if (msc->is_postponed)
+        {
+            /* Postponed assertion was already removed from tentative_assertions and ms_*_assertions */
+            remove_from_dll(thisAgent->postponed_assertions, msc, next, prev);
+            msc->is_postponed = false;
+        }
+        else
         {
             /* --- match found in tentative_assertions, so remove it --- */
             remove_from_dll(node->b.p.tentative_assertions, msc, next_of_node, prev_of_node);
 
-            // :interrupt
-            if (node->b.p.prod->interrupt > 1)
-            {
-                node->b.p.prod->interrupt--;
-                thisAgent->stop_soar = false;
-                if (thisAgent->trace_settings[TRACE_ASSERTIONS_SYSPARAM])
-                {
-                    thisAgent->outputManager->printa_sf(thisAgent, "RETRACTION (1) reset interrupt to READY -- (Interrupt, Stop) to (%d, %d)\n", static_cast<int64_t>(node->b.p.prod->interrupt), static_cast<int64_t>(thisAgent->stop_soar));
-                }
-            }
-
-            if (node->b.p.prod->OPERAND_which_assert_list == O_LIST)
+            if (msc->which_assert_list == O_LIST)
             {
                 remove_from_dll(thisAgent->ms_o_assertions, msc, next, prev);
                 /* msc already defined for the assertion so the goal should be defined
                 as well. */
                 remove_from_dll(msc->goal->id->ms_o_assertions, msc, next_in_level, prev_in_level);
             }
-            else if (node->b.p.prod->OPERAND_which_assert_list == I_LIST)
+            else if (msc->which_assert_list == I_LIST)
             {
                 remove_from_dll(thisAgent->ms_i_assertions, msc, next, prev);
                 remove_from_dll(msc->goal->id->ms_i_assertions, msc, next_in_level, prev_in_level);
             }
+        }
 
-            thisAgent->memoryManager->free_with_pool(MP_ms_change, msc);
+        thisAgent->memoryManager->free_with_pool(MP_ms_change, msc);
+        activation_exit_sanity_check();
+        return;
+    }
+
+    /* --- check the instantiation linked to this p-node token --- */
+    inst = p_tok->a.p.inst;
+    if (inst != NIL)
+    {
+        assert(inst->rete_p_token == p_tok);
+        assert((inst->rete_token == p_tok->parent) && (inst->rete_wme == p_tok->w));
+        unlink_inst_from_p_token(inst);
+        inst->rete_token = NIL;
+        inst->rete_wme = NIL;
+
+        if (!inst->in_prod_instantiations)
+        {
+            /* Retracted or excised while still buffered in newly_created_instantiations */
+            inst->in_ms = false;
             activation_exit_sanity_check();
             return;
         }
-    } /* end of for loop */
 
-    /* --- find the instantiation corresponding to this token --- */
-    for (inst = node->b.p.prod->instantiations; inst != NIL; inst = inst->next)
-        if ((inst->rete_token == tok) && (inst->rete_wme == w))
+        const uint64_t retract_i_id = thisAgent->explanationBasedChunker->get_instantiation_count();
+        for (preference* pref = inst->preferences_generated; pref != NIL; pref = pref->inst_next)
         {
-            break;
+            if (!pref->o_supported && pref->in_tm && (pref->retracted_after_i_id == UINT64_MAX))
+            {
+                pref->retracted_after_i_id = retract_i_id;
+            }
         }
 
-    if (inst)
-    {
         /* --- add that instantiation to tentative_retractions --- */
-        inst->rete_token = NIL;
-        inst->rete_wme = NIL;
         thisAgent->memoryManager->allocate_with_pool(MP_ms_change, &msc);
+        msc->p_node_tok = NIL;
+        msc->which_assert_list = NO_ASSERT_LIST;
+        msc->is_postponed = false;
         msc->inst = inst;
         msc->p_node = node;
         msc->tok = NIL;     /* just for safety */
@@ -6483,7 +6586,7 @@ void remove_token_and_subtree(agent* thisAgent, token* root)
         }
         else if (node_type == P_BNODE)
         {
-            p_node_left_removal(thisAgent, node, tok->parent, tok->w);
+            p_node_left_removal(thisAgent, node, tok);
 
             /* --- for Negative nodes --- */
         }
@@ -9539,18 +9642,12 @@ void init_rete(agent* thisAgent)
     thisAgent->rhs_variable_bindings = (Symbol**)
                                        thisAgent->memoryManager->allocate_memory_and_zerofill(sizeof(Symbol*), MISCELLANEOUS_MEM_USAGE);
 
-    /* This is still not thread-safe. -AJC (8/9/02) */
-    static bool bInit = false;
-    if (bInit)
+    static std::once_flag s_ReteDispatchInitFlag;
+    std::call_once(s_ReteDispatchInitFlag, [thisAgent]()
     {
-        return;
-    }
-
-    bInit = true;
-
-    init_bnode_type_names(thisAgent);
-
-    init_left_and_right_addition_routines();
+        init_bnode_type_names(thisAgent);
+        init_left_and_right_addition_routines();
+    });
 
     //
     // rete_test_routines is now statically initialized.

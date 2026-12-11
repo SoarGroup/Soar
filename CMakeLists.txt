@@ -7,12 +7,16 @@ if(APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
 endif()
 
 project(soar
-  VERSION 9.6.5
+  VERSION 9.6.6
   LANGUAGES CXX C)
+
+# Optional Tcl TIP-268 / PEP-440 pre-release suffix (e.g., "a1", "a2", "b1", or "" for final).
+set(SOAR_PRERELEASE_SUFFIX "a2" CACHE STRING "Pre-release version suffix (e.g. a1, a2, b1, or empty)")
+set(SOAR_FULL_VERSION "${PROJECT_VERSION}${SOAR_PRERELEASE_SUFFIX}")
 
 set(SOAR_LIB "${PROJECT_NAME}_lib")
 
-# Generate soarversion.h from template using project(VERSION) as single source of truth.
+# Generate soarversion.h from template using project(VERSION) + SOAR_PRERELEASE_SUFFIX.
 # The generated file goes in the build tree; SCons builds use the hand-maintained original.
 configure_file(Core/shared/soarversion.h.in ${CMAKE_BINARY_DIR}/Core/shared/soarversion.h)
 
@@ -148,8 +152,9 @@ file(GLOB PUBLIC_HEADERS
   "Core/ClientSML/src/*.h"
   "Core/shared/*.h"
   "Core/shared/*.hpp"
-  "${CMAKE_BINARY_DIR}/Core/shared/soarversion.h"
 )
+list(FILTER PUBLIC_HEADERS EXCLUDE REGEX "Core/shared/soarversion\\.h$")
+list(APPEND PUBLIC_HEADERS "${CMAKE_BINARY_DIR}/Core/shared/soarversion.h")
 file(GLOB PUBLIC_HEADERS_MSVC "Core/shared/msvc/*.h")
 
 # Add additional files/dependencies if SVS is enabled
@@ -182,6 +187,7 @@ endif()
 add_library(${SOAR_LIB} ${SOURCES})
 set_target_properties(${SOAR_LIB} PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(${SOAR_LIB} PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_BINARY_DIR}/Core/shared>
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Core/CLI/src>
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Core/ClientSML/src>
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Core/ConnectionSML/src>
@@ -200,7 +206,6 @@ target_include_directories(${SOAR_LIB} PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Core/SoarKernel/src/shared>
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Core/SoarKernel/src/soar_representation>
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Core/SoarKernel/src/visualizer>
-  $<BUILD_INTERFACE:${CMAKE_BINARY_DIR}/Core/shared>
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Core/shared>
   $<INSTALL_INTERFACE:include/soar>
 )
@@ -251,7 +256,7 @@ if(WIN32)
   if(BUILD_SHARED_LIBS)
     target_compile_definitions(${SOAR_LIB} PRIVATE _USRDLL)
   else()
-    target_compile_definitions(${SOAR_LIB} PUBLIC STATIC_LINKED)
+    target_compile_definitions(${SOAR_LIB} PUBLIC SOAR_STATIC_LINKED)
   endif()
 endif()
 

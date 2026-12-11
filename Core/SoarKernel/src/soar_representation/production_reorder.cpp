@@ -289,7 +289,7 @@ bool legal_to_execute_action(action* a, tc_number tc)
 
 saved_test* simplify_test(agent* thisAgent, test* t, saved_test* old_sts)
 {
-    test ct, New, subtest;
+    test ct, New = NIL, subtest;
     saved_test* saved;
     Symbol* var, *sym;
     cons* c, *prev_c, *next_c;
@@ -317,17 +317,20 @@ saved_test* simplify_test(agent* thisAgent, test* t, saved_test* old_sts)
              *           all the non-equality tests based on that symbol.  Couldn't this have
              *           occurred before with { <var> <var2> } where they match different
              *           symbols? --- */
-            sym = ct->eq_test->data.referent;
-            sym_identity = ct->eq_test->inst_identity;
-            sym_identity_set_test = ct->eq_test;
             /* --- if no equality test was found, generate a dummy variable for it --- */
-            if (!sym)
+            if (!ct->eq_test || !ct->eq_test->data.referent)
             {
+                New = NIL;
                 add_gensymmed_equality_test(thisAgent, &New, 'd');
+                allocate_cons(thisAgent, &c);
                 c->first = New;
                 c->rest = ct->data.conjunct_list;
                 ct->data.conjunct_list = c;
+                ct->eq_test = New;
             }
+            sym = ct->eq_test->data.referent;
+            sym_identity = ct->eq_test->inst_identity;
+            sym_identity_set_test = ct->eq_test;
             /* -- moves all tests except equality in this conjunction list to the saved test
              *    list passed in.
              *    - Use sym determined above to index the test
@@ -354,6 +357,7 @@ saved_test* simplify_test(agent* thisAgent, test* t, saved_test* old_sts)
                     saved->var = sym;
                     thisAgent->symbolManager->symbol_add_ref(sym);
                     saved->inst_identity = sym_identity;
+                    saved->chunk_inst_identity = sym_identity_set_test->chunk_inst_identity;
                     if (sym_identity_set_test->identity)
                         saved->identity = sym_identity_set_test->identity;
                     else
@@ -376,7 +380,8 @@ saved_test* simplify_test(agent* thisAgent, test* t, saved_test* old_sts)
                 c = next_c;
             }
             /* Check if the conjunction is really just a single test after simplification */
-            if (ct->data.conjunct_list->rest == NULL)
+            assert(ct->data.conjunct_list != NULL);
+            if (ct->data.conjunct_list && ct->data.conjunct_list->rest == NULL)
             {
                 test tempTest = static_cast<test>(ct->data.conjunct_list->first);
                 free_cons(thisAgent, ct->data.conjunct_list);
@@ -396,12 +401,12 @@ saved_test* simplify_test(agent* thisAgent, test* t, saved_test* old_sts)
              *    - Must make sure dummy variable also gets cleaned up-- */
             var = thisAgent->symbolManager->generate_new_variable("dummy-");
             New = make_test(thisAgent, var, EQUALITY_TEST);
-            thisAgent->symbolManager->symbol_remove_ref(&var);
             thisAgent->memoryManager->allocate_with_pool(MP_saved_test, &saved);
             saved->next = old_sts;
             old_sts = saved;
             saved->var = var;
             saved->inst_identity = LITERAL_VALUE;
+            saved->chunk_inst_identity = LITERAL_VALUE;
             saved->identity = NULL;
             saved->the_test = *t;
             *t = New;
@@ -443,6 +448,7 @@ TestType reverse_direction_of_relational_test(agent* thisAgent, byte type)
         case SAME_TYPE_TEST:
         case SMEM_LINK_TEST:
         case SMEM_LINK_NOT_TEST:
+        case CONSTANT_MATCH_TEST:
             return static_cast<TestType>(type);
         case LESS_TEST:
             return GREATER_TEST;
@@ -518,6 +524,7 @@ saved_test* restore_saved_tests_to_test(agent* thisAgent,
                         st->the_test->type = reverse_direction_of_relational_test(thisAgent, st->the_test->type);
                         st->the_test->data.referent = st->var;
                         st->the_test->inst_identity = st->inst_identity;
+                        st->the_test->chunk_inst_identity = st->chunk_inst_identity;
                         st->the_test->identity = st->identity;
                         st->var = referent;
                         add_test_if_not_already_there(thisAgent, t, st->the_test, neg);
@@ -1052,6 +1059,43 @@ void reorder_condition_list(agent* thisAgent,
                             tc_number tc,
                             bool reorder_nccs);
 
+/* 0 = identifier variable bound most recently (new_vars is pushed at head). */
+static uint64_t id_binding_age(condition* cond, cons* new_vars)
+{
+    Symbol* id = cond->data.tests.id_test->eq_test->data.referent;
+    uint64_t age = 0;
+    for (cons* c = new_vars; c != NIL; c = c->rest, ++age)
+    {
+        if (static_cast<Symbol*>(c->first) == id) return age;
+    }
+    return UINT64_MAX;
+}
+
+static bool has_multiple_same_attr_conds(condition* cond, condition* remaining_conds)
+{
+    if (cond->type != POSITIVE_CONDITION || !cond->data.tests.id_test || !cond->data.tests.attr_test)
+    {
+        return false;
+    }
+    Symbol* id = cond->data.tests.id_test->eq_test->data.referent;
+    Symbol* attr = cond->data.tests.attr_test->eq_test->data.referent;
+    if (!attr->is_string())
+    {
+        return false;
+    }
+    int count = 0;
+    for (condition* c = remaining_conds; c != NIL; c = c->next)
+    {
+        if (c->type == POSITIVE_CONDITION &&
+            c->data.tests.id_test->eq_test->data.referent == id &&
+            c->data.tests.attr_test->eq_test->data.referent == attr)
+        {
+            if (++count > 1) return true;
+        }
+    }
+    return false;
+}
+
 void reorder_simplified_conditions(agent* thisAgent,
                                    condition** top_of_conds,
                                    cons* roots,
@@ -1144,9 +1188,15 @@ void reorder_simplified_conditions(agent* thisAgent,
                      same set of conditions are ordered the same. Except if the variables
                      are assigned differently.
                     *********************************************************************/
-                    if (cost == min_cost && cond->type == POSITIVE_CONDITION)
+                    if (cost == min_cost && cond->type == POSITIVE_CONDITION &&
+                        min_cost_conds->type == POSITIVE_CONDITION)
                     {
-                        if (canonical_cond_greater(min_cost_conds, cond))
+                        bool use_age = has_multiple_same_attr_conds(cond, remaining_conds) ||
+                                       has_multiple_same_attr_conds(min_cost_conds, remaining_conds);
+                        uint64_t a_new = use_age ? id_binding_age(cond, new_vars) : 0;
+                        uint64_t a_old = use_age ? id_binding_age(min_cost_conds, new_vars) : 0;
+                        if ((a_new < a_old) ||
+                            ((a_new == a_old) && canonical_cond_greater(min_cost_conds, cond)))
                         {
                             min_cost = cost;
                             min_cost_conds = cond;

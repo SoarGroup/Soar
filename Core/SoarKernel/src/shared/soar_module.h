@@ -38,7 +38,7 @@ namespace soar_module
     /////////////////////////////////////////////////////////////
 
     void print_ambiguous_commands(agent* thisAgent, const std::string badCommand, const std::list<std::string> matched_name_list);
-    wme* add_module_wme(agent* thisAgent, Symbol* id, Symbol* attr, Symbol* value, bool isSingleton = false);
+    wme* add_module_wme(agent* thisAgent, Symbol* id, Symbol* attr, Symbol* value, bool isSingleton = false, bool isArchModule = true);
     void remove_module_wme(agent* thisAgent, wme* w);
 
     ///////////////////////////////////////////////////////////////////////////
@@ -161,7 +161,13 @@ namespace soar_module
             //
 
             virtual const std::string get_string() = 0;
-            virtual char* get_cstring() = 0;
+            virtual char* get_cstring()
+            {
+                const std::string temp_str = get_string();
+                char* return_val = new char[ temp_str.length() + 1 ];
+                strcpy(return_val, temp_str.c_str());
+                return return_val;
+            }
     };
 
 
@@ -323,13 +329,6 @@ namespace soar_module
                 return temp_str;
             }
 
-            virtual char* get_cstring()
-            {
-                std::string temp_str;
-                to_string(value, temp_str);
-                return strdup(temp_str.c_str());
-            }
-
             virtual bool set_string(const char* new_string)
             {
                 T new_val;
@@ -398,15 +397,6 @@ namespace soar_module
                 return (*value);
             }
 
-            virtual char* get_cstring()
-            {
-                char* return_val = new char[ value->length() + 1 ];
-                strcpy(return_val, value->c_str());
-                return_val[ value->length() ] = '\0';
-
-                return return_val;
-            }
-
             virtual bool set_string(const char* new_string)
             {
                 if (!(*val_pred)(new_string) || (*prot_pred)(new_string))
@@ -462,71 +452,49 @@ namespace soar_module
                 return (*value);
             }
 
-            virtual char* get_cstring()
+            bool parse_list(const char* new_value, std::set< T >& out_set)
             {
-                char* return_val = new char[ value->length() + 1 ];
-                strcpy(return_val, value->c_str());
-                return_val[ value->length() ] = '\0';
-
-                return return_val;
+                if (!new_value) return false;
+                std::string str(new_value);
+                std::replace(str.begin(), str.end(), ',', ' ');
+                std::istringstream in(str);
+                T val;
+                while (in >> val)
+                {
+                    if ((*prot_pred)(val)) return false;
+                    out_set.insert(val);
+                }
+                return in.eof() && !out_set.empty();
             }
 
             virtual bool validate_string(const char* new_value)
             {
-                T test_val;
-
-                return from_string(test_val, new_value);
+                std::set< T > temp_set;
+                return parse_list(new_value, temp_set);
             }
 
             virtual bool set_string(const char* new_string)
             {
-                T new_val;
-                from_string(new_val, new_string);
-
-                if ((*prot_pred)(new_val))
+                std::set< T > temp_set;
+                if (!parse_list(new_string, temp_set))
                 {
                     return false;
                 }
-                else
-                {
-                    typename std::set< T >::iterator it = my_set->find(new_val);
-                    std::string temp_str;
 
+                *my_set = temp_set;
+                value->clear();
+                std::string temp_str;
+                for (typename std::set< T >::iterator it = my_set->begin(); it != my_set->end();)
+                {
+                    to_string(*it, temp_str);
+                    value->append(temp_str);
+                    ++it;
                     if (it != my_set->end())
                     {
-                        my_set->erase(it);
-
-                        // regenerate value from scratch
-                        value->clear();
-                        for (it = my_set->begin(); it != my_set->end();)
-                        {
-                            to_string(*it, temp_str);
-                            value->append(temp_str);
-
-                            it++;
-
-                            if (it != my_set->end())
-                            {
-                                value->append(", ");
-                            }
-                        }
+                        value->append(", ");
                     }
-                    else
-                    {
-                        my_set->insert(new_val);
-
-                        if (!value->empty())
-                        {
-                            value->append(", ");
-                        }
-
-                        to_string(new_val, temp_str);
-                        value->append(temp_str);
-                    }
-
-
-                    return true;
                 }
+                return true;
             }
 
             virtual bool in_set(T test_val)
@@ -578,15 +546,6 @@ namespace soar_module
             virtual const std::string get_string()
             {
                 return (*value);
-            }
-
-            virtual char* get_cstring()
-            {
-                char* return_val = new char[ value->length() + 1 ];
-                strcpy(return_val, value->c_str());
-                return_val[ value->length() ] = '\0';
-
-                return return_val;
             }
 
             virtual bool set_string(const char* new_string)
@@ -722,28 +681,6 @@ namespace soar_module
                     returnString += p->second;
                 }
                 return returnString;
-            }
-
-
-            virtual char* get_cstring()
-            {
-                typename std::map<T, const char*>::iterator p;
-                p = value_to_string->find(value);
-
-                if (p == value_to_string->end())
-                {
-                    return NULL;
-                }
-                else
-                {
-                    size_t len = strlen(p->second);
-                    char* return_val = new char[ len + 1 ];
-
-                    strcpy(return_val, p->second);
-                    return_val[ len ] = '\0';
-
-                    return return_val;
-                }
             }
 
             virtual bool set_string(const char* new_string)
@@ -883,15 +820,6 @@ namespace soar_module
                 return temp_str;
             }
 
-            virtual char* get_cstring()
-            {
-                T my_val = get_value();
-
-                std::string temp_str;
-                to_string(my_val, temp_str);
-                return strdup(temp_str.c_str());
-            }
-
             void reset()
             {
                 if (!(*prot_pred)(value))
@@ -973,15 +901,6 @@ namespace soar_module
                 std::string temp_str;
                 to_string(my_val, temp_str);
                 return temp_str;
-            }
-
-            virtual char* get_cstring()
-            {
-                double my_value = value();
-
-                std::string temp_str;
-                to_string(my_value, temp_str);
-                return strdup(temp_str.c_str());
             }
 
             //
