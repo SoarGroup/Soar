@@ -98,13 +98,14 @@ jobs:
           PYTHONUTF8: 1
         run: python3 TestPythonSML.py
 
-      # Homebrew tcl-tk (Tcl 9.0) is keg-only on macOS; invoke its tclsh directly
+      # Homebrew tcl-tk (Tcl 9.x) is keg-only on macOS; invoke its tclsh directly
       - name: SML Tcl tests (macos)
         if: startsWith(matrix.os, 'macos')
         working-directory: ./out
         run: |
           TCL_BIN="$(brew --prefix tcl-tk)/bin"
-          if [ -x "$TCL_BIN/tclsh" ]; then "$TCL_BIN/tclsh" TestTclSML.tcl; else "$TCL_BIN/tclsh9.0" TestTclSML.tcl; fi
+          TCLSH="$(ls -1 "$TCL_BIN"/tclsh "$TCL_BIN"/tclsh9.* 2>/dev/null | head -n 1)"
+          "$TCLSH" TestTclSML.tcl
 
       - name: SML Tcl tests (ubuntu)
         if: ${{ !startsWith(matrix.os, 'macos') }}

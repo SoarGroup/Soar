@@ -24,6 +24,7 @@
 #include <string>
 #include <set>
 #include <list>
+#include <algorithm>
 #include <functional>
 #include <cassert>
 #include <cmath>

@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 import os
+import re
 import subprocess
 import sys
 from typing import Optional
@@ -54,24 +55,47 @@ def __probe_tcl_candidates(home_dir: Path, lib_pairs: list, include_rel_dirs: li
     return None
 
 
+def __discover_mac_lib_pairs(lib_dir: Path, suffixes: list) -> list:
+    pairs = []
+    seen = set()
+    if lib_dir.is_dir():
+        matches = []
+        for p in lib_dir.glob("libtcl*.dylib"):
+            if "stub" in p.name:
+                continue
+            m = re.match(r"^libtcl(\d+)\.(\d+)(.*)\.dylib$", p.name)
+            if m and m.group(3) in suffixes:
+                ver = (int(m.group(1)), int(m.group(2)))
+                suf = m.group(3)
+                matches.append((ver, suffixes.index(suf), p.name, f"tcl{ver[0]}.{ver[1]}{suf}"))
+        matches.sort(key=lambda item: (-item[0][0], -item[0][1], item[1]))
+        for _, _, dyn_name, inc_lib in matches:
+            if (dyn_name, inc_lib) not in seen:
+                seen.add((dyn_name, inc_lib))
+                pairs.append((dyn_name, inc_lib))
+    for ver_str in ("9.1", "9.0", "8.6"):
+        for s in suffixes:
+            pair = (f"libtcl{ver_str}{s}.dylib", f"tcl{ver_str}{s}")
+            if pair not in seen:
+                seen.add(pair)
+                pairs.append(pair)
+    return pairs
+
+
 def __get_tcl_from_local_dir_mac(env, local_compiled_dir=None, tcl_suffix=None) -> Optional[TclInstallInfo]:
     if not local_compiled_dir:
         return None
 
+    home_dir = Path(local_compiled_dir)
     suffixes = [tcl_suffix] if tcl_suffix is not None else [""]
-    pairs = []
-    for s in suffixes:
-        pairs.extend([
-            (f"libtcl9.0{s}.dylib", f"tcl9.0{s}"),
-            (f"libtcl8.6{s}.dylib", f"tcl8.6{s}"),
-        ])
+    pairs = __discover_mac_lib_pairs(home_dir / "lib", suffixes)
     return __probe_tcl_candidates(
-        Path(local_compiled_dir), pairs, ["include/tcl-tk", "include"], env, str(local_compiled_dir)
+        home_dir, pairs, ["include/tcl-tk", "include"], env, str(local_compiled_dir)
     )
 
 
 def __get_brew_tcl_install_info_mac(env) -> Optional[TclInstallInfo]:
-    # Prefer non-deprecated Homebrew `tcl-tk` (Tcl 9.0), falling back to `tcl-tk@8` (Tcl 8.6) if installed.
+    # Prefer non-deprecated Homebrew `tcl-tk` (Tcl 9.x), falling back to `tcl-tk@8` (Tcl 8.6) if installed.
     prefix_candidates = ["tcl-tk", "tcl-tk@8"]
 
     for prefix in prefix_candidates:
@@ -87,7 +111,7 @@ def __get_brew_tcl_install_info_mac(env) -> Optional[TclInstallInfo]:
         home_dir = Path(brew_installed_dir)
         info = __probe_tcl_candidates(
             home_dir,
-            [("libtcl9.0.dylib", "tcl9.0"), ("libtcl8.6.dylib", "tcl8.6")],
+            __discover_mac_lib_pairs(home_dir / "lib", [""]),
             ["include/tcl-tk", "include"],
             env,
             f"brew prefix {prefix} ({home_dir})",
@@ -147,10 +171,12 @@ def __prepare_for_compiling_with_tcl_linux(env, tcl_path_override, tcl_suffix):
             pairs.extend([
                 (f"libtcl8.6{s}.so", f"tcl8.6{s}"),
                 (f"tcl86{s}.so", f"tcl86{s}"),
+                (f"libtcl9.1{s}.so", f"tcl9.1{s}"),
+                (f"tcl91{s}.so", f"tcl91{s}"),
                 (f"libtcl9.0{s}.so", f"tcl9.0{s}"),
                 (f"tcl90{s}.so", f"tcl90{s}"),
             ])
-        install_info = __probe_tcl_candidates(home_dir, pairs, ["include", "include/tcl8.6", "include/tcl9.0"], env, str(home_dir))
+        install_info = __probe_tcl_candidates(home_dir, pairs, ["include", "include/tcl8.6", "include/tcl9.1", "include/tcl9.0"], env, str(home_dir))
         if not install_info:
             return False
         print(f"{indent}Found Tcl at specified location: " + str(install_info.home))
@@ -184,6 +210,7 @@ def __prepare_for_compiling_with_tcl_windows(env, tcl_path_override, tcl_suffix)
     for s in suffixes:
         pairs.extend([
             (f"tcl86{s}.lib", f"tcl86{s}"),
+            (f"tcl91{s}.lib", f"tcl91{s}"),
             (f"tcl90{s}.lib", f"tcl90{s}"),
         ])
     install_info = __probe_tcl_candidates(home_dir, pairs, ["include"], env, str(home_dir))

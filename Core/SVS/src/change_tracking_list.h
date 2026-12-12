@@ -19,6 +19,7 @@
 #include <sstream>
 #include <iterator>
 #include <vector>
+#include <algorithm>
 
 
 /*

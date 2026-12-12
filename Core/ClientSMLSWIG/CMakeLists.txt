@@ -520,9 +520,9 @@ endif()
 if(SWIG_TCL)
     message(STATUS "Soar SWIG: Building Tcl bindings")
 
-    # Find Tcl 9.0 or 8.6 (check explicit CMAKE_PREFIX_PATH / TCL_ROOT first so macOS SDK Tcl 8.5 never shadows Homebrew tcl-tk)
+    # Find Tcl 9.x or 8.6 (check explicit CMAKE_PREFIX_PATH / TCL_ROOT first so macOS SDK Tcl 8.5 never shadows Homebrew tcl-tk)
     find_library(SOAR_SWIG_PREFIX_TCL_LIBRARY
-        NAMES tcl9.0 tcl90 tcl8.6 tcl86t tcl86
+        NAMES tcl9.3 tcl93 tcl9.2 tcl92 tcl9.1 tcl91 tcl9.0 tcl90 tcl8.6 tcl86t tcl86
         HINTS ${TCL_ROOT} ENV TCL_ROOT
         PATH_SUFFIXES lib
         NO_CMAKE_SYSTEM_PATH
@@ -531,7 +531,7 @@ if(SWIG_TCL)
     find_path(SOAR_SWIG_PREFIX_TCL_INCLUDE_PATH
         NAMES tcl.h
         HINTS ${TCL_ROOT} ENV TCL_ROOT
-        PATH_SUFFIXES include/tcl-tk include/tcl9.0 include/tcl8.6 include
+        PATH_SUFFIXES include/tcl-tk include/tcl9.3 include/tcl9.2 include/tcl9.1 include/tcl9.0 include/tcl8.6 include
         NO_CMAKE_SYSTEM_PATH
         NO_SYSTEM_ENVIRONMENT_PATH
     )
@@ -542,8 +542,8 @@ if(SWIG_TCL)
     else()
         find_package(TCL QUIET)
         if(NOT TCL_FOUND)
-            find_library(TCL_LIBRARY NAMES tcl9.0 tcl90 tcl8.6 tcl86t tcl86 PATH_SUFFIXES lib)
-            find_path(TCL_INCLUDE_PATH NAMES tcl.h PATH_SUFFIXES include/tcl-tk include/tcl9.0 include/tcl8.6 include)
+            find_library(TCL_LIBRARY NAMES tcl9.3 tcl93 tcl9.2 tcl92 tcl9.1 tcl91 tcl9.0 tcl90 tcl8.6 tcl86t tcl86 PATH_SUFFIXES lib)
+            find_path(TCL_INCLUDE_PATH NAMES tcl.h PATH_SUFFIXES include/tcl-tk include/tcl9.3 include/tcl9.2 include/tcl9.1 include/tcl9.0 include/tcl8.6 include)
             if(TCL_LIBRARY AND TCL_INCLUDE_PATH)
                 set(TCL_FOUND TRUE)
             endif()

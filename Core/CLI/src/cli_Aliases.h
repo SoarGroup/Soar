@@ -5,6 +5,7 @@
 #include <map>
 #include <vector>
 #include <iterator>
+#include <algorithm>
 #include "tokenizer.h"
 
 namespace cli
