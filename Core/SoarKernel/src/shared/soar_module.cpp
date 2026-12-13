@@ -125,6 +125,23 @@ namespace soar_module
 
             remove_wme_from_wm(thisAgent, w);
 
+            if (my_slot->isa_module_slot)
+            {
+                bool has_arch_wme = false;
+                for (wme* w_rem = my_slot->wmes; w_rem != NIL; w_rem = w_rem->next)
+                {
+                    if (w_rem->is_module_wme)
+                    {
+                        has_arch_wme = true;
+                        break;
+                    }
+                }
+                if (!has_arch_wme)
+                {
+                    my_slot->isa_module_slot = false;
+                }
+            }
+
             if (!my_slot->wmes && !my_slot->all_preferences)
             {
                 mark_slot_for_possible_removal(thisAgent, my_slot);

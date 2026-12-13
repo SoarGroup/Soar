@@ -682,6 +682,7 @@ static void OutputEventHandler(void* pUserData, sml::Agent* pAgent, char const* 
         if (!cons)
         {
                 // Cleaning up the local references just in case
+                jenv->DeleteLocalRef(jsmlClass);
                 jenv->DeleteLocalRef(agentName);
                 jenv->DeleteLocalRef(attributeName);
                 return ;
@@ -700,24 +701,28 @@ static void OutputEventHandler(void* pUserData, sml::Agent* pAgent, char const* 
         jlong javaPointer;
         *(sml::WMElement **)&javaPointer = pWmeAdded;
         jobject jNewObject = jenv->NewObject(jsmlClass, cons, javaPointer, false) ;
+        jenv->DeleteLocalRef(jsmlClass);
 
-        if (!jNewObject)
+        if (jenv->ExceptionCheck() || !jNewObject)
         {
                 // Cleaning up the local references just in case
                 jenv->DeleteLocalRef(agentName);
                 jenv->DeleteLocalRef(attributeName);
-                jenv->DeleteLocalRef(jNewObject);
+                if (jNewObject)
+                {
+                        jenv->DeleteLocalRef(jNewObject);
+                }
                 return ;
         }
 
         // Make the method call.
         jenv->CallVoidMethod(pJavaData->m_HandlerObject, pJavaData->m_Mid, pJavaData->m_CallbackData, agentName, attributeName, jNewObject);
+        (void)jenv->ExceptionCheck();
 
         // Cleaning up the local references just in case
         jenv->DeleteLocalRef(jNewObject);
         jenv->DeleteLocalRef(agentName);
         jenv->DeleteLocalRef(attributeName);
-        jenv->DeleteLocalRef(jNewObject);
 }
 
 JNIEXPORT jlong JNICALL Java_sml_smlJNI_Agent_1AddOutputHandler(JNIEnv *jenv, jclass jcls, jlong jarg1, jstring jarg2, jobject jarg3, jobject jarg4, jobject jarg6)

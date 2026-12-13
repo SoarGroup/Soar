@@ -82,6 +82,9 @@ namespace sml
             void DirectAddID(Direct_AgentSML_Handle pAgentSML, char const* pId, char const* pAttribute, char const* pValueId, int64_t clientTimetag);
             Direct_AgentSML_Handle DirectGetAgentSMLHandle(char const* pAgentName);
             void DirectRun(char const* pAgentName, bool forever, int stepSize, int interleaveSize, uint64_t count);
+            bool DirectIsLockedByAnotherThread() const;
+            void DirectStop(char const* pAgentName);
+            bool DirectIsSoarRunning() const;
     } ;
     
 } // End of namespace

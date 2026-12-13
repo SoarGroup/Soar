@@ -453,10 +453,37 @@ namespace soar_module
                 return (*value);
             }
 
-            bool parse_list(const char* new_value, std::set< T >& out_set)
+            void rebuild_value_string()
+            {
+                value->clear();
+                std::string temp_str;
+                for (typename std::set< T >::iterator it = my_set->begin(); it != my_set->end();)
+                {
+                    to_string(*it, temp_str);
+                    value->append(temp_str);
+                    ++it;
+                    if (it != my_set->end())
+                    {
+                        value->append(", ");
+                    }
+                }
+            }
+
+            bool parse_input(const char* new_value, std::set< T >& out_set, bool& is_list)
             {
                 if (!new_value) return false;
                 std::string str(new_value);
+                is_list = (str.find(',') != std::string::npos);
+                if (!is_list)
+                {
+                    T single_val;
+                    if (!from_string(single_val, new_value) || (*prot_pred)(single_val))
+                    {
+                        return false;
+                    }
+                    out_set.insert(single_val);
+                    return true;
+                }
                 std::replace(str.begin(), str.end(), ',', ' ');
                 std::istringstream in(str);
                 T val;
@@ -471,30 +498,37 @@ namespace soar_module
             virtual bool validate_string(const char* new_value)
             {
                 std::set< T > temp_set;
-                return parse_list(new_value, temp_set);
+                bool is_list = false;
+                return parse_input(new_value, temp_set, is_list);
             }
 
             virtual bool set_string(const char* new_string)
             {
                 std::set< T > temp_set;
-                if (!parse_list(new_string, temp_set))
+                bool is_list = false;
+                if (!parse_input(new_string, temp_set, is_list))
                 {
                     return false;
                 }
 
-                *my_set = temp_set;
-                value->clear();
-                std::string temp_str;
-                for (typename std::set< T >::iterator it = my_set->begin(); it != my_set->end();)
+                if (is_list)
                 {
-                    to_string(*it, temp_str);
-                    value->append(temp_str);
-                    ++it;
+                    *my_set = temp_set;
+                }
+                else
+                {
+                    T new_val = *temp_set.begin();
+                    typename std::set< T >::iterator it = my_set->find(new_val);
                     if (it != my_set->end())
                     {
-                        value->append(", ");
+                        my_set->erase(it);
+                    }
+                    else
+                    {
+                        my_set->insert(new_val);
                     }
                 }
+                rebuild_value_string();
                 return true;
             }
 

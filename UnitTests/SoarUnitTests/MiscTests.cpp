@@ -1369,6 +1369,20 @@ void MiscTests::testSMemEpMemWmaDefects()
     setUp();
     agent->ExecuteCommandLine("excise --all");
     agent->ExecuteCommandLine("smem --enable");
+    // 9.6.5 single-integer toggle semantics on default {10}: 2 -> {2, 10}, 10 -> {2}, 2 -> {}
+    agent->ExecuteCommandLine("smem --set base-incremental-threshes 2");
+    std::string toggleAdd = agent->ExecuteCommandLine("smem --get base-incremental-threshes");
+    assertTrue_msg("9.6.5 single-int toggle failed to keep 10 when adding 2: " + toggleAdd,
+                   toggleAdd.find("2") != std::string::npos && toggleAdd.find("10") != std::string::npos);
+    agent->ExecuteCommandLine("smem --set base-incremental-threshes 10");
+    std::string toggleRem10 = agent->ExecuteCommandLine("smem --get base-incremental-threshes");
+    assertTrue_msg("9.6.5 single-int toggle failed to remove 10: " + toggleRem10,
+                   toggleRem10.find("2") != std::string::npos && toggleRem10.find("10") == std::string::npos);
+    agent->ExecuteCommandLine("smem --set base-incremental-threshes 2");
+    std::string toggleEmpty = agent->ExecuteCommandLine("smem --get base-incremental-threshes");
+    assertTrue_msg("9.6.5 single-int toggle failed to empty set: " + toggleEmpty,
+                   toggleEmpty.find("2") == std::string::npos);
+    // Multi-value comma list replaces the set cleanly
     agent->ExecuteCommandLine("smem --set base-incremental-threshes 1,3,7");
     std::string threshes = agent->ExecuteCommandLine("smem --get base-incremental-threshes");
     assertTrue_msg("#17 base-incremental-threshes list parse failed: " + threshes,
@@ -2053,5 +2067,75 @@ void MiscTests::testSanitizerAndPushArchitecture()
     std::string optFour = agent->ExecuteCommandLine("production optimize-attribute thing 4");
     assertTrue_msg("production optimize-attribute <attr> 4 should not warn: " + optFour,
                    agent->GetLastCommandLineResult() && optFour.find("Warning:") == std::string::npos);
+
+    // Cross-thread StopAllAgents() / StopSelf() / IsSoarRunning() while DirectRun holds KernelExecutionLock
+    // (including RequireSystemStop overriding SuppressSystemStop on cross-thread StopAllAgents)
+    {
+        tearDown(false);
+        setUp();
+        agent->ExecuteCommandLine("sp {propose-init-spin (state <s> ^superstate nil -^c) --> (<s> ^operator <o> + >) (<o> ^name init-spin)}");
+        agent->ExecuteCommandLine("sp {apply-init-spin (state <s> ^operator.name init-spin ^io.output-link <ol>) --> (<s> ^c 1) (<ol> ^pulse 1)}");
+        agent->ExecuteCommandLine("sp {propose-spin (state <s> ^superstate nil ^c <c>) --> (<s> ^operator <o> + =) (<o> ^name tick ^c <c>)}");
+        agent->ExecuteCommandLine("sp {apply-spin (state <s> ^operator <o> ^c <c> ^io.output-link <ol>) (<o> ^name tick ^c <c>) (<ol> ^pulse <p>) --> (<s> ^c <c> - (+ <c> 1)) (<ol> ^pulse <p> - (+ <p> 1))}");
+        std::atomic<int> enteredDecisions{0};
+        std::atomic<bool> sawSystemStop{false};
+        int dcCb = agent->RegisterForRunEvent(
+            sml::smlEVENT_AFTER_DECISION_CYCLE,
+            [](sml::smlRunEventId, void* pUserData, sml::Agent*, sml::smlPhase)
+            {
+                static_cast<std::atomic<int>*>(pUserData)->fetch_add(1, std::memory_order_release);
+            },
+            &enteredDecisions);
+        int sysStopCb = kernel->RegisterForSystemEvent(
+            sml::smlEVENT_SYSTEM_STOP,
+            [](sml::smlSystemEventId, void* pUserData, sml::Kernel*)
+            {
+                static_cast<std::atomic<bool>*>(pUserData)->store(true, std::memory_order_release);
+            },
+            &sawSystemStop);
+
+        sml::Kernel* testKernel = this->kernel;
+        sml::Agent* testAgent = this->agent;
+        testKernel->SuppressSystemStop(true);
+        std::atomic<bool> sawRunningCrossThread{false};
+        std::thread stopperAll([&]()
+        {
+            while (enteredDecisions.load(std::memory_order_acquire) < 5)
+            {
+                sml::Sleep(0, 1);
+            }
+            sawRunningCrossThread.store(testKernel->IsSoarRunning(), std::memory_order_release);
+            testKernel->StopAllAgents();
+        });
+        testKernel->RunAllAgentsForever();
+        stopperAll.join();
+        testKernel->SuppressSystemStop(false);
+
+        bool stillRunningAfterStop = testKernel->IsSoarRunning();
+        assertTrue_msg("Cross-thread IsSoarRunning() returned false during active DirectRun",
+                       sawRunningCrossThread.load(std::memory_order_acquire));
+        assertTrue_msg("Cross-thread StopAllAgents() failed to override SuppressSystemStop via RequireSystemStop",
+                       sawSystemStop.load(std::memory_order_acquire));
+        assertFalse_msg("IsSoarRunning() remained true after RunAllAgentsForever() stopped",
+                        stillRunningAfterStop);
+
+        // Also verify cross-thread Agent::StopSelf() during Agent::RunSelfForever()
+        enteredDecisions.store(0, std::memory_order_release);
+        std::thread stopperSelf([&]()
+        {
+            while (enteredDecisions.load(std::memory_order_acquire) < 5)
+            {
+                sml::Sleep(0, 1);
+            }
+            testAgent->StopSelf();
+        });
+        testAgent->RunSelfForever();
+        stopperSelf.join();
+
+        agent->UnregisterForRunEvent(dcCb);
+        kernel->UnregisterForSystemEvent(sysStopCb);
+        assertTrue_msg("RunSelfForever() + cross-thread StopSelf() did not execute expected decisions",
+                       enteredDecisions.load(std::memory_order_acquire) >= 5);
+    }
 }
 

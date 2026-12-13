@@ -280,3 +280,21 @@ void EmbeddedConnection::DirectRun
 {
     m_pKernelSML->DirectRun(pAgentName, forever, stepSize, interleaveSize, count) ;
 }
+
+bool EmbeddedConnection::DirectIsLockedByAnotherThread() const
+{
+    return m_pKernelSML ? m_pKernelSML->IsLockedByAnotherThread() : false ;
+}
+
+void EmbeddedConnection::DirectStop(char const* pAgentName)
+{
+    if (m_pKernelSML)
+    {
+        m_pKernelSML->DirectStop(pAgentName) ;
+    }
+}
+
+bool EmbeddedConnection::DirectIsSoarRunning() const
+{
+    return m_pKernelSML ? m_pKernelSML->DirectIsSoarRunning() : false ;
+}

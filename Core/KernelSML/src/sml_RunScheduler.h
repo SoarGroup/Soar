@@ -11,6 +11,7 @@
 #ifndef SML_RUN_SCHEDULER_H
 #define SML_RUN_SCHEDULER_H
 
+#include <atomic>
 #include "sml_Events.h"
 
 namespace sml
@@ -25,7 +26,7 @@ namespace sml
         protected:
             KernelSML*  m_pKernelSML ;
             smlRunFlags m_RunFlags ;
-            bool        m_IsRunning ;
+            std::atomic<bool> m_IsRunning ;
             smlRunStepSize m_CurrentRunStepSize ;
             
             // When running by decision stop before this phase runs.

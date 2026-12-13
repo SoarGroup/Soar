@@ -1238,6 +1238,17 @@ char const* Agent::InitSoar()
 
 char const* Agent::StopSelf()
 {
+    Connection* pConnection = GetConnection() ;
+    if (pConnection && !pConnection->IsRemoteConnection() && !pConnection->IsAsynchronous())
+    {
+        EmbeddedConnection* ec = static_cast<EmbeddedConnection*>(pConnection) ;
+        if (ec->DirectIsLockedByAnotherThread())
+        {
+            ec->DirectStop(GetAgentName()) ;
+            return "" ;
+        }
+    }
+
     std::string cmd = "stop-soar --self" ;
 
     // Execute the command.

@@ -1533,6 +1533,17 @@ char const* Kernel::StopAllAgents()
         return "There are no agents to stop" ;
     }
 
+    Connection* pConnection = GetConnection() ;
+    if (pConnection && !pConnection->IsRemoteConnection() && !pConnection->IsAsynchronous())
+    {
+        EmbeddedConnection* ec = static_cast<EmbeddedConnection*>(pConnection) ;
+        if (ec->DirectIsLockedByAnotherThread())
+        {
+            ec->DirectStop(NULL) ;
+            return "" ;
+        }
+    }
+
     Agent* pFirstAgent = GetAgentByIndex(0) ;
 
     // Execute the command.
@@ -1548,6 +1559,16 @@ char const* Kernel::StopAllAgents()
 *************************************************************/
 bool Kernel::IsSoarRunning()
 {
+    Connection* pConnection = GetConnection() ;
+    if (pConnection && !pConnection->IsRemoteConnection() && !pConnection->IsAsynchronous())
+    {
+        EmbeddedConnection* ec = static_cast<EmbeddedConnection*>(pConnection) ;
+        if (ec->DirectIsLockedByAnotherThread())
+        {
+            return ec->DirectIsSoarRunning() ;
+        }
+    }
+
     AnalyzeXML response ;
 
     bool ok = (GetConnection()->SendAgentCommand(&response, sml_Names::kCommand_IsSoarRunning)) ;

@@ -18,6 +18,8 @@ typedef struct wme_struct wme;
 
 #include <map>
 #include <list>
+#include <atomic>
+#include <thread>
 
 #include "cli_CommandLineInterface.h"
 #include "sml_SystemListener.h"
@@ -60,6 +62,7 @@ namespace sml
     class EXPORT KernelExecutionLock
     {
         private:
+            KernelSML* m_pKernel ;
             soar_thread::Mutex* m_pKernelMutex ;
             KernelExecutionLock(KernelExecutionLock const&) ;
             KernelExecutionLock& operator=(KernelExecutionLock const&) ;
@@ -97,6 +100,7 @@ namespace sml
             friend class RunScheduler ;
             friend class AgentSML ;
             friend class Soar_Instance ;
+            friend class KernelExecutionLock ;
             
         protected:
         
@@ -122,6 +126,10 @@ namespace sml
             // commands on different threads within kernelSML because we
             // only allow one embedded connection to the kernel, but it's nice to be sure.
             soar_thread::Mutex* m_pKernelMutex ;
+            // Leaf mutex guarding m_AgentMap mutations and cross-thread DirectStop lookups
+            soar_thread::Mutex* m_pAgentMapMutex ;
+            std::atomic<std::thread::id> m_OwnerThread ;
+            int                 m_OwnerLockDepth ;
             
             // Used to map event IDs to and from strings
             Events*         m_pEventMap ;
@@ -141,7 +149,7 @@ namespace sml
             // When we really issue a stop command we have to be sure we'll send the event
             // so this overrides any suppression setting.  (Use a different flag so it can't
             // be overridden by another call to suppress system stop).
-            bool            m_RequireSystemStop ;
+            std::atomic<bool> m_RequireSystemStop ;
             
             RunScheduler*   m_pRunScheduler ;
             
@@ -346,7 +354,7 @@ namespace sml
             
             void RequireSystemStop(bool state)
             {
-                m_RequireSystemStop = state ;
+                m_RequireSystemStop.store(state, std::memory_order_release) ;
             }
             
             bool IsSystemStartSuppressed()
@@ -355,7 +363,7 @@ namespace sml
             }
             bool IsSystemStopSuppressed()
             {
-                return m_SuppressSystemStop && !m_RequireSystemStop ;
+                return m_SuppressSystemStop && !m_RequireSystemStop.load(std::memory_order_acquire) ;
             }
             
             /*************************************************************
@@ -466,6 +474,9 @@ namespace sml
             static void         PrintDebugWme(char const* pMsg, wme* pWME, bool refCounts = false);
             static void         PrintDebugSymbol(Symbol* pSymbol, bool refCounts = false);
             void                DirectRun(char const* pAgentName, bool forever, int stepSize, int interleaveSizeIn, uint64_t count);
+            bool                IsLockedByAnotherThread() const;
+            void                DirectStop(char const* pAgentName);
+            bool                DirectIsSoarRunning() const;
             
         protected:
             KernelSML(int portToListenOn);

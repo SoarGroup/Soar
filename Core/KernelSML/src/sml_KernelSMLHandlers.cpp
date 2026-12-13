@@ -138,7 +138,10 @@ bool KernelSML::HandleCreateAgent(AgentSML* pAgentSML, char const* pCommandName,
 
     // Update our maps
     m_KernelAgentMap[ pSoarAgent ] = pAgentSML ;
-    m_AgentMap[ pAgentSML->GetName() ] = pAgentSML ;
+    {
+        soar_thread::Lock mapLock(m_pAgentMapMutex) ;
+        m_AgentMap[ pAgentSML->GetName() ] = pAgentSML ;
+    }
 
     pAgentSML->InitListeners() ;    // This must happen before the soar agent is initialized
 

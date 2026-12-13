@@ -139,12 +139,15 @@ void ConnectionManager::DrainWakeupSocket()
         return ;
     }
     char buf[64] ;
-    // Clear m_WakeupPending BEFORE draining non-blocking socket so any concurrent
-    // SignalIncomingData() during/after drain is guaranteed not to be lost.
-    m_WakeupPending.store(false) ;
+    // Drain all pending wakeup bytes BEFORE clearing m_WakeupPending:
+    // - Any producer whose exchange(true) precedes store(false) has already enqueued its
+    //   message before WaitForIncomingData() returns to ReceiveAllMessages() / HasPendingIncomingMessages().
+    // - Any producer whose exchange(true) follows store(false) is guaranteed to call sendto()
+    //   after this drain loop finishes, so m_WakeupPending can never get stuck true on an empty socket.
     while (recvfrom(m_WakeupSocket, buf, sizeof(buf), 0, NULL, NULL) > 0)
     {
     }
+    m_WakeupPending.store(false) ;
 }
 
 void ConnectionManager::SignalIncomingData()

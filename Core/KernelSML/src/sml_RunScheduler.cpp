@@ -27,7 +27,7 @@ RunScheduler::RunScheduler(KernelSML* pKernelSML)
 {
     m_pKernelSML = pKernelSML ;
     m_RunFlags = sml_NONE ;
-    m_IsRunning = false ;
+    m_IsRunning.store(false, std::memory_order_relaxed) ;
     m_StopBeforePhase = sml_APPLY_PHASE ;
 }
 
@@ -682,7 +682,7 @@ bool RunScheduler::TestIfAllFinished(bool forever, smlRunStepSize runStepSize, u
 *********************************************************************/
 bool RunScheduler::IsRunning()
 {
-    return m_IsRunning ;
+    return m_IsRunning.load(std::memory_order_acquire) ;
 }
 
 /*************************************************************
@@ -706,7 +706,7 @@ smlRunResult RunScheduler::RunScheduledAgents(bool forever, smlRunStepSize runSt
 {
     // check to see if we're already running, return an error if so because soar may not be running
     // with the same parameters that the command asked for
-    if (m_IsRunning)
+    if (m_IsRunning.load(std::memory_order_acquire))
     {
         return sml_RUN_ERROR_ALREADY_RUNNING;
     }
@@ -760,7 +760,7 @@ smlRunResult RunScheduler::RunScheduledAgents(bool forever, smlRunStepSize runSt
     m_pKernelSML->ClearAllInterrupts();
 
     // Record that we're now running, so we can poll for our status during a run.
-    m_IsRunning = true ;
+    m_IsRunning.store(true, std::memory_order_release) ;
 
     int interruptCheckRate = m_pKernelSML->GetInterruptCheckRate() ;
 
@@ -908,7 +908,7 @@ smlRunResult RunScheduler::RunScheduledAgents(bool forever, smlRunStepSize runSt
     m_pKernelSML->FireSystemEvent(smlEVENT_SYSTEM_STOP) ;
 
     // clean up
-    m_IsRunning = false ;
+    m_IsRunning.store(false, std::memory_order_release) ;
 
     // Clean up anything stored for update world events
     TerminateUpdateWorldEvents(true) ;

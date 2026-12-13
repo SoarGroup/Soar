@@ -51,11 +51,15 @@ static soar_thread::Mutex* GetGlobalKernelMutex()
 static thread_local int s_GlobalKernelLockDepth = 0 ;
 
 KernelExecutionLock::KernelExecutionLock(KernelSML* pKernel)
-    : m_pKernelMutex(pKernel ? pKernel->GetKernelMutex() : NULL)
+    : m_pKernel(pKernel), m_pKernelMutex(pKernel ? pKernel->GetKernelMutex() : NULL)
 {
     if (m_pKernelMutex)
     {
         m_pKernelMutex->Lock() ;
+        if (m_pKernel->m_OwnerLockDepth++ == 0)
+        {
+            m_pKernel->m_OwnerThread.store(std::this_thread::get_id(), std::memory_order_release) ;
+        }
     }
     GetGlobalKernelMutex()->Lock() ;
     ++s_GlobalKernelLockDepth ;
@@ -68,6 +72,11 @@ KernelExecutionLock::~KernelExecutionLock()
     GetGlobalKernelMutex()->Unlock() ;
     if (m_pKernelMutex)
     {
+        assert(m_pKernel && m_pKernel->m_OwnerLockDepth > 0) ;
+        if (--m_pKernel->m_OwnerLockDepth == 0)
+        {
+            m_pKernel->m_OwnerThread.store(std::thread::id(), std::memory_order_release) ;
+        }
         m_pKernelMutex->Unlock() ;
     }
 }
@@ -131,6 +140,9 @@ KernelSML::KernelSML(int portToListenOn)
     // in this kernel at a time; KernelExecutionLock pairs it with the
     // process-wide Soar kernel mutex.
     m_pKernelMutex = new soar_thread::Mutex() ;
+    m_pAgentMapMutex = new soar_thread::Mutex() ;
+    m_OwnerThread.store(std::thread::id(), std::memory_order_relaxed) ;
+    m_OwnerLockDepth = 0 ;
     m_pConnectionManager = NULL ;
 
     {
@@ -154,7 +166,7 @@ KernelSML::KernelSML(int portToListenOn)
 
         m_SuppressSystemStart = false ;
         m_SuppressSystemStop  = false ;
-        m_RequireSystemStop   = false ;
+        m_RequireSystemStop.store(false, std::memory_order_relaxed) ;
 
         m_pRunScheduler = new RunScheduler(this) ;
 
@@ -221,6 +233,7 @@ KernelSML::~KernelSML()
 
     delete m_pConnectionManager ;
 
+    delete m_pAgentMapMutex ;
     delete m_pKernelMutex ;
 
     s_ActiveKernelCount.fetch_sub(1, std::memory_order_acq_rel) ;
@@ -499,7 +512,10 @@ bool KernelSML::DeleteAgentSML(const char* agentName)
     //delete pResult ;
 
     // Erase the entry from the map
-    m_AgentMap.erase(iter) ;
+    {
+        soar_thread::Lock mapLock(m_pAgentMapMutex) ;
+        m_AgentMap.erase(iter) ;
+    }
     m_KernelAgentMap.erase(kiter) ;
 
     return true ;
@@ -858,4 +874,36 @@ void KernelSML::DirectRun(char const* pAgentName, bool forever, int stepSize, in
     // Do the run
     pScheduler->RunScheduledAgents(forever, runType, count, runFlags, smlRunStepSize(interleaveSize), synchronizeAtStart) ;
     return ;
+}
+
+bool KernelSML::IsLockedByAnotherThread() const
+{
+    std::thread::id owner = m_OwnerThread.load(std::memory_order_acquire) ;
+    return owner != std::thread::id() && owner != std::this_thread::get_id() ;
+}
+
+void KernelSML::DirectStop(char const* pAgentName)
+{
+    soar_thread::Lock mapLock(m_pAgentMapMutex) ;
+    if (pAgentName)
+    {
+        AgentMapIter iter = m_AgentMap.find(pAgentName) ;
+        if (iter != m_AgentMap.end())
+        {
+            iter->second->Interrupt(sml_STOP_AFTER_DECISION_CYCLE) ;
+        }
+    }
+    else
+    {
+        RequireSystemStop(true) ;
+        for (AgentMapIter iter = m_AgentMap.begin() ; iter != m_AgentMap.end() ; ++iter)
+        {
+            iter->second->Interrupt(sml_STOP_AFTER_DECISION_CYCLE) ;
+        }
+    }
+}
+
+bool KernelSML::DirectIsSoarRunning() const
+{
+    return m_pRunScheduler ? m_pRunScheduler->IsRunning() : false ;
 }

@@ -31,6 +31,7 @@ typedef struct wme_struct wme;
 #include <list>
 #include <string>
 #include <fstream>
+#include <atomic>
 
 namespace sml
 {
@@ -188,7 +189,7 @@ namespace sml
             uint64_t        m_localRunCount;
             uint64_t        m_localStepCount;
             smlRunState     m_runState;          // Current agent run state
-            unsigned        m_interruptFlags;    // Flags indicating an interrupt request
+            std::atomic<unsigned> m_interruptFlags;    // Flags indicating an interrupt request
             
             // Used for update world events
             bool            m_CompletedOutputPhase ;
@@ -613,7 +614,7 @@ namespace sml
             
             unsigned    GetInterruptFlags()
             {
-                return m_interruptFlags ;
+                return m_interruptFlags.load(std::memory_order_acquire) ;
             }
             smlRunState GetRunState()
             {

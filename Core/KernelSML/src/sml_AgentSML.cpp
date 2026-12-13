@@ -235,7 +235,7 @@ void AgentSML::InitializeRuntimeState()
     m_localRunCount = 0 ;
     m_localStepCount = 0 ;
     m_runState = sml_RUNSTATE_STOPPED;
-    m_interruptFlags = 0 ;
+    m_interruptFlags.store(0, std::memory_order_release) ;
 }
 
 void AgentSML::ResetCaptureReplay()
@@ -413,7 +413,7 @@ uint64_t AgentSML::GetRunCounter(smlRunStepSize runStepSize)
 void AgentSML::Interrupt(smlStopLocationFlags stopLoc)
 {
     // Tell the agent where to stop
-    m_interruptFlags = stopLoc;
+    m_interruptFlags.store(stopLoc, std::memory_order_release);
 
     // If the request for interrupt is sml_STOP_AFTER_DECISION_CYCLE, then it
     // will be caught in the RunScheduler::CompletedRunType() and/or IsAgentFinished().
@@ -442,7 +442,7 @@ void AgentSML::Interrupt(smlStopLocationFlags stopLoc)
 void AgentSML::ClearInterrupts()
 {
     // Clear the interrupts whether running or not
-    m_interruptFlags = 0;
+    m_interruptFlags.store(0, std::memory_order_release);
 
     // Only change state of agent if it is running
     if (m_runState == sml_RUNSTATE_INTERRUPTED)
@@ -525,7 +525,8 @@ smlRunResult AgentSML::Step(smlRunStepSize stepSize)
         }
     }
 
-    if (m_agent->stop_soar || (m_interruptFlags & sml_STOP_AFTER_SMALLEST_STEP) || (m_interruptFlags & sml_STOP_AFTER_PHASE))
+    unsigned interruptFlags = m_interruptFlags.load(std::memory_order_acquire);
+    if (m_agent->stop_soar || (interruptFlags & sml_STOP_AFTER_SMALLEST_STEP) || (interruptFlags & sml_STOP_AFTER_PHASE))
     {
         interrupted = true;
     }
@@ -535,7 +536,7 @@ smlRunResult AgentSML::Step(smlRunStepSize stepSize)
     // If not at the right phase, but interrupt was requested, then the SML scheduler
     // method IsAgentFinished will return true and MoveTo_StopBeforePhase will
     // step the agent by phases until this test is satisfied.
-    if (m_interruptFlags & sml_STOP_AFTER_DECISION_CYCLE)
+    if (interruptFlags & sml_STOP_AFTER_DECISION_CYCLE)
     {
         // JRV: Bug 782: I changed the second half of the interrupt test to be true if:
         //  * The agent is in the correct phase for stopping (this was only what was here before)
