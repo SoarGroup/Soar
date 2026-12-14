@@ -254,7 +254,7 @@ if(SWIG_PYTHON)
                 "versions.")
     endif()
 
-    if(WIN32 AND DEFINED ENV{SOAR_PYTHON_ROOT})
+    if(WIN32 AND DEFINED ENV{SOAR_PYTHON_ROOT} AND NOT SKBUILD)
         file(TO_CMAKE_PATH "$ENV{SOAR_PYTHON_ROOT}" Python3_SETUP_ROOT)
         set(Python3_ROOT_DIR "${Python3_SETUP_ROOT}")
         set(Python3_EXECUTABLE "${Python3_SETUP_ROOT}/python.exe")
@@ -275,7 +275,10 @@ if(SWIG_PYTHON)
         endif()
     endif()
 
-    # Find Python with the SABI module component
+    # Find Python with the SABI module component. On Unix manylinux / macOS
+    # cibuildwheel environments where libpython3.so is intentionally omitted
+    # per PEP 513 (symbols resolve from the host interpreter at load time),
+    # fall back cleanly to Development.Module headers + dynamic lookup.
     if(WIN32 AND Python3_SETUP_ROOT)
         find_package(Python3 REQUIRED COMPONENTS Interpreter)
         set(Python3_INCLUDE_DIRS "${Python3_INCLUDE_DIR}")
@@ -288,8 +291,18 @@ if(SWIG_PYTHON)
                 INTERFACE_COMPILE_DEFINITIONS "Py_NO_LINK_LIB"
             )
         endif()
+        set(SOAR_PYTHON_LINK_TARGET Python3::SABIModule)
+    elseif(UNIX)
+        find_package(Python3 QUIET COMPONENTS Interpreter Development.SABIModule)
+        if(TARGET Python3::SABIModule)
+            set(SOAR_PYTHON_LINK_TARGET Python3::SABIModule)
+        else()
+            find_package(Python3 REQUIRED COMPONENTS Interpreter Development.Module)
+            set(SOAR_PYTHON_LINK_TARGET Python3::Module)
+        endif()
     else()
         find_package(Python3 REQUIRED COMPONENTS Interpreter Development.SABIModule)
+        set(SOAR_PYTHON_LINK_TARGET Python3::SABIModule)
     endif()
 
     # Configure SWIG for Python
@@ -326,9 +339,8 @@ if(SWIG_PYTHON)
     # Tell the compiler this is a limited-API build.
     target_compile_definitions(soar_sml_python PRIVATE Py_LIMITED_API=${SOAR_PYTHON_ABI3_HEX})
 
-    # Link against soar library and the stable-ABI Python (python3.dll on
-    # Windows / libpython3.so on Unix), not the versioned pythonXY.
-    target_link_libraries(soar_sml_python soar_lib Python3::SABIModule)
+    # Link against soar library and the stable-ABI Python target.
+    target_link_libraries(soar_sml_python soar_lib ${SOAR_PYTHON_LINK_TARGET})
 
     # Include directories
     target_include_directories(soar_sml_python PRIVATE
@@ -398,6 +410,25 @@ if(SWIG_PYTHON)
     install(FILES "Python/TestPythonSML.py"
         DESTINATION python
     )
+
+    # When driven by scikit-build-core (pip / cibuildwheel), install only the
+    # self-contained `soar_sml` Python package component into wheel platlib.
+    if(SKBUILD)
+        install(TARGETS ${SOAR_LIB}
+            LIBRARY DESTINATION soar_sml COMPONENT soar_python_wheel
+            RUNTIME DESTINATION soar_sml COMPONENT soar_python_wheel
+            PUBLIC_HEADER DESTINATION include COMPONENT soar_python_wheel_unused
+        )
+        install(TARGETS soar_sml_python
+            LIBRARY DESTINATION soar_sml COMPONENT soar_python_wheel
+            RUNTIME DESTINATION soar_sml COMPONENT soar_python_wheel
+        )
+        install(FILES "${_PY_WRAPPER}"
+            DESTINATION soar_sml
+            RENAME __init__.py
+            COMPONENT soar_python_wheel
+        )
+    endif()
 endif()
 
 # Java bindings

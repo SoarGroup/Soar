@@ -2,7 +2,7 @@
 name = "soar-sml"
 description = "Raw SML Bindings to the Soar Cognitive Architecture"
 dynamic = ["version"]
-license = "BSD"
+license = { text = "BSD-2-Clause" }
 maintainers = [
     { name = "Nathan Glenn", email = "garfieldnate@gmail.com" },
     { name = "Center for Integrated Cognition" }
@@ -24,6 +24,7 @@ authors = [
     { name = "I. Hines" },
     { name = "J. Boggs" },
     { name = "J. Crossman" },
+    { name = "J. de Jong" },
     { name = "J. Kirk" },
     { name = "J. Li" },
     { name = "J. Voigt" },
@@ -64,22 +65,42 @@ Repository = "https://github.com/SoarGroup/Soar"
 [project.optional-dependencies]
 compat = ["soar-compat"]
 
+# Initial PEP 517, cibuildwheel, dynamic git-tag versioning, and Python Limited API
+# (abi3) packaging architecture for `soar-sml` was designed by Jonathan de Jong
+# (@ShadowJonathan); migrated from SCons/enscons to CMake + scikit-build-core.
 [build-system]
 requires = [
-    # Enscons provides an interface with scons, allowing it to be puppetted by cibuildwheel,
-    # and other python build/install frontends (such as pip itself).
-    #
-    # We use a forked version of enscons to add python 3.12 support.
-    "enscons @ git+https://github.com/ShadowJonathan/enscons-soar@190091866ac35fb5d390c425bafaf13443baee5e",
-
-    # Required sub-dependencies of enscons.
-    "toml>=0.1",
-    # required to use wheel.bdist_wheel.get_platform (used in dependencies)
-    "wheel==0.43.0",
+    "scikit-build-core>=0.10",
+    "swig>=4.2",
     "versioningit",
-    "scons>=4.4.0"
 ]
-build-backend = "enscons.api"
+build-backend = "scikit_build_core.build"
+
+[tool.scikit-build]
+experimental = true
+cmake.version = ">=3.26"
+cmake.source-dir = "../../.."
+cmake.build-type = "Release"
+wheel.py-api = "cp38"
+wheel.packages = []
+install.components = ["soar_python_wheel"]
+build.targets = ["soar_sml_python"]
+
+[tool.scikit-build.cmake.define]
+BUILD_SHARED_LIBS = "ON"
+SVS = "ON"
+SWIG_PYTHON = "ON"
+SWIG_JAVA = "OFF"
+SWIG_JAVASCRIPT = "OFF"
+SWIG_TCL = "OFF"
+SWIG_CSHARP = "OFF"
+CLI = "OFF"
+BUILD_TESTS = "OFF"
+TCLSOARLIB = "OFF"
+
+[tool.scikit-build.metadata.version]
+provider = "_version_provider"
+provider-path = "."
 
 [tool.versioningit]
 # https://versioningit.readthedocs.io/en/stable/configuration.html#the-tool-versioningit-next-version-subtable
@@ -101,68 +122,24 @@ rmprefix = "releases/"
 # regex = "\\d+\\.\\d+\\.\\d+"
 # regex = "\\d[A-Za-z0-9_.!+\\-]+"
 
-[tool.enscons]
-# scons can only properly build when chdir'd to the right directory.
-#
-# Here we specify which relative directory enscons needs to chdir into to get scons to properly build.
-#
-# In SConstruct we have a line referring back to this directory, for enscons to properly grab the right metadata.
-build-from = "../../../"
-
 [tool.cibuildwheel]
 # We increase verbosity in the CI, so that tracking down problems is easier.
 build-verbosity = 3
 skip = [
     # Skip PyPy: Build works, but does not properly work at runtime.
     "pp*",
-    # Skip 32-bit Windows: scons does not properly build 32-bit version,
-    #  and linkage problems occur.
+    # Skip 32-bit Windows: 32-bit builds are unsupported.
     "*-win32",
-    # Skip MUSL (as opposed to GLIB) linux, due to unknown concurrency symbols.
+    # Skip MUSL (as opposed to GLIBC) linux.
     "*-musllinux_*",
-    # Cibuildwheel cannot build for Python 3.8 on Apple Silicon, and just creates an x86 wheel there,
-    # which would be a duplicate with the x86 runner.
-    "cp38-macosx_arm64"
 ]
-# We only need one target to build on, since we test all versions later.
-#
-# We pick python 3.9, since macOS ARM64 doesn't have 3.8, and so this is the earliest version on all platforms.
-build = "cp39*"
-# Inside CIs, we want to build the limited API, as we control SWIG's version there, so we opt-in.
-environment = { SOAR_PYTHON_ABI3="1" }
-# Create the unit tests under out/SoarUnitTests/
-before-test = "python scons/scons.py tests"
-# This test command will ruin the unit tests to make sure the build succeeded without oddities.
-test-command = "SOAR_UNIT_TEST_BASE_DIR={project}/out/ python {project}/Core/ClientSMLSWIG/Python/TestPythonSML.py"
-
-# Skip testing python 3.8 on ARM64. This is due to a limitation with cibuildwheel:
-# https://github.com/pypa/cibuildwheel/pull/1169#issuecomment-1178727618
-test-skip = "cp38-macosx_*:arm64"
+# Build a single Python 3.8+ stable-ABI (`cp38-abi3-*`) wheel per OS/arch using CPython 3.12;
+# compatibility across Python 3.8..3.13 is verified in the `test_python` workflow matrix.
+build = "cp312-*"
+environment = { PYTHONUTF8 = "1", PYTHONIOENCODING = "utf-8" }
+test-command = "python {project}/Core/ClientSMLSWIG/Python/TestPythonSML.py"
 
 [tool.cibuildwheel.windows]
-# For windows, we need to include msvcp140.dll and vcruntime140_1.dll in the wheel.
+# For windows, bundle the MSVC runtime DLLs alongside Soar.dll inside the wheel.
 before-build = "pip install delvewheel"
 repair-wheel-command = "delvewheel repair --ignore-in-wheel -w {dest_dir} {wheel}"
-# For windows we need a slightly different test command
-test-command = """\
-set PYTHONUTF8=1
-set PYTHONIOENCODING=utf-8
-set SOAR_UNIT_TEST_BASE_DIR={project}/out/
-python {project}/Core/ClientSMLSWIG/Python/TestPythonSML.py
-"""
-
-[tool.cibuildwheel.linux]
-# Specific instructions for cibuildwheel when running on linux:
-#  - add the /project/out directory for the linker to look at.
-#    - This allows it to find the soar library file, and link it.
-repair-wheel-command = """\
-LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/project/out auditwheel repair -w {dest_dir} {wheel}\
-"""
-
-[tool.cibuildwheel.macos]
-# Specific instructions for cibuildwheel when running on macos:
-#  - remove the intermediate build artifacts before every new build.
-#    - this is because cibuildwheel builds for both architectures (arm64 / x86_64), and build artifacts from
-#      either arch aren't properly removed, and will fail the linker (which refuses to link artifacts from
-#      the wrong arch).
-before-build = "rm -rf build/"

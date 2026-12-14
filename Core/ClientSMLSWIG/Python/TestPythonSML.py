@@ -12,6 +12,13 @@ import re
 import sys
 import time
 
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
 try:
     import Python_sml_ClientInterface
     from Python_sml_ClientInterface import *
@@ -24,6 +31,10 @@ except ImportError:
 
 
 AGENT_DIR = BASE_DIR / 'SoarUnitTests'
+if not AGENT_DIR.is_dir():
+    repo_test_agents = Path(__file__).resolve().parents[3] / 'UnitTests' / 'SoarTestAgents'
+    if repo_test_agents.is_dir():
+        AGENT_DIR = repo_test_agents
 
 class CalledSignal:
     called = False

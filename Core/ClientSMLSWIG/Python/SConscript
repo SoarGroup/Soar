@@ -29,19 +29,7 @@ else:
 lib_install_dir = clone['OUT_DIR']
 
 clone.Append(CPPPATH = inc_path)
-
-# linux: manylinux containers do not ship with python's libraries:
-#  https://github.com/pypa/manylinux/issues/191#issuecomment-386489125
-# macos: python libraries (only their executables) do not appear to be present when installing python on
-#  GHA Runners. (python installations are handled by cibuildwheel)
-#
-# Omitting python's libraries is safe, as python itself injects its symbols when importing the library.
-if (not env['ENSCONS_ACTIVE']):
-    clone.Append(LIBPATH = lib_path, LIBS = pylib)
-elif os.name == 'nt':
-    # For windows specifically, we need to give it a path to find 'python3.lib',
-    # without linking it against 'python3X' (with X being the minor version).
-    clone.Append(LIBPATH = lib_path)
+clone.Append(LIBPATH = lib_path, LIBS = pylib)
 
 if os.name == 'posix':
     clone.Append(CPPFLAGS = Split('-Wno-unused -fno-strict-aliasing'))
@@ -102,9 +90,7 @@ if "SOAR_PYTHON_ABI3" in env["ENV"]:
     # https://github.com/swig/swig/issues/1009
     if env["SWIG_VERSION"] >= (4, 2, 0):
         print("SOAR_PYTHON_ABI3 defined, building Python Limited API...")
-        # Signal to enscons that we're building the limited API
-        # also deconstruct (major, minor) tuple
-        major, minor = env["LIMITED_API_TARGET"] = env["PY_ABI3_VERSION"]
+        major, minor = env["PY_ABI3_VERSION"]
 
         # CPP Definition constructed from the minor/major ABI3 version parts
         api_version = (0x1000000 * major) + (0x10000 * minor)

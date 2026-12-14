@@ -12,13 +12,6 @@ import fnmatch
 from SCons.Node.Alias import default_ans
 import time
 
-try:
-    enscons_active = True
-    import toml
-    import enscons, enscons.cpyext
-except ImportError as e:
-    enscons_active = False
-
 # Add the current directory to the path so we can from build_support
 script_dir = Dir('.').srcnode().abspath
 sys.path.append(script_dir)
@@ -148,14 +141,6 @@ AddOption('--opt', action='store_false', dest='dbg', default=False, help='Enable
 AddOption('--verbose', action='store_true', dest='verbose', default=False, help='Output full compiler commands')
 AddOption('--no-svs', action='store_true', dest='nosvs', default=False, help='Build Soar without SVS functionality')
 
-if enscons_active:
-    if sys.platform == 'win32':
-        tools = ['msvc', 'mslink', 'mslib', 'swig', 'javac', 'jar', 'zip', 'packaging', enscons.generate]
-    else:
-        tools = ['default', 'packaging', enscons.generate]
-else:
-    tools = None
-
 msvc_use_script = UNDEFINED if 'UNDEFINED' in dir() else True
 if sys.platform == 'win32' and ('VCToolsInstallDir' in os.environ or 'VCINSTALLDIR' in os.environ):
     # If already running inside an initialized Visual Studio Developer Command Prompt
@@ -164,9 +149,7 @@ if sys.platform == 'win32' and ('VCToolsInstallDir' in os.environ or 'VCINSTALLD
     msvc_use_script = False
 
 env = Environment(
-    tools=tools,
     MSVC_USE_SCRIPT=msvc_use_script,
-    ENSCONS_ACTIVE=enscons_active,
     ENV=os.environ.copy(),
     SCU=GetOption('scu'),
     DEBUG=GetOption('dbg'),
@@ -413,24 +396,6 @@ py_sources += [
 ]
 
 env.Alias(SML_PYTHON_ALIAS + "_dev", py_sources)
-
-if enscons_active:
-    # Instead of giving an explicit tag, we tell enscons that we're not building a "pure" (python-only) library,
-    # and so we let it determine the wheel tag by itself.
-    env['ROOT_IS_PURELIB'] = False
-
-    # Whl and WhlFile add multiple targets (sdist, dist_info, bdist_wheel, editable) to env
-    # for enscons (python build backend for scons; required for building with cibuildwheel).
-    whl = env.Whl("platlib", py_sources, root="")
-
-    # Adding Depends makes scons build this file, but enscons will not include it in the final wheel file.
-    env.Depends(whl, py_extra)
-
-    env.WhlFile(source=whl)
-
-    # We make sure that an editable (`pip install -e`) installation always properly installs
-    # the files in the correct places.
-    env.Depends("editable", py_sources)
 
 # endsection Python-related packaging
 

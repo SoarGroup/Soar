@@ -65,7 +65,7 @@ build systems as of 9.6.6a2.
 | SWIG JavaScript                   | ❌    | ✅    |
 | SWIG C#                           | ✅    | ✅    |
 | SWIG Tcl                          | ✅    | ✅    |
-| Python package `soar-sml`         | ✅    | ❌    |
+| Python package `soar-sml`         | ❌    | ✅    |
 | Generate `compile_commands.json`  | ✅    | ✅    |
 | Release                           | ✅    | ✅    |
 | Debug                             | ✅    | ✅    |

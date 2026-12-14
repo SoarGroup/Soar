@@ -52,6 +52,11 @@ $ pip install --pre -i https://test.pypi.org/simple/ soar-sml
 
 ## Packaging
 
+`soar-sml` wheels are built via [`scikit-build-core`](https://scikit-build-core.readthedocs.io/) driving
+Soar's CMake `SWIG_PYTHON` target (`Py_LIMITED_API` / `cp38-abi3`), building on the initial PEP 517,
+`cibuildwheel`, `versioningit`, and `abi3` wheel packaging architecture designed by Jonathan de Jong
+(`@ShadowJonathan`).
+
 Versioning is dynamic, and will calculate a version identifier according to the latest git tag.
 - If the latest git tag is the current commit, it will version with that tag.
 - If the latest git tag is from a past commit, it will increment the smallest segment (e.g. `.2` in `9.6.2`) and

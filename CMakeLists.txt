@@ -23,7 +23,15 @@ configure_file(Core/shared/soarversion.h.in ${CMAKE_BINARY_DIR}/Core/shared/soar
 # Generate compile_commands.json for IDE support and static analysis tools
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-find_package(SQLite3 REQUIRED)
+set(SOAR_BUNDLED_SQLITE FALSE)
+set(SOAR_BUNDLED_SVS_DEPS FALSE)
+if(NOT SKBUILD)
+  find_package(SQLite3 QUIET)
+endif()
+if(NOT SQLite3_FOUND)
+  message(STATUS "Soar: Using bundled in-tree SQLite3 (Core/SoarKernel/sqlite/sqlite3.c)")
+  set(SOAR_BUNDLED_SQLITE TRUE)
+endif()
 
 # All options should be turned off by default to avoid building unnecessary
 # components in downstream projects relying on cmake's FetchContent module.
@@ -58,12 +66,14 @@ endif()
 include(GNUInstallDirs)
 
 # Put all build outputs into the repo-root "out/" directory, matching the SCons
-# layout.  This ensures DLLs, EXEs, and MODULE libraries are co-located so that
-# executables can find Soar.dll at runtime without PATH manipulation, and tools
-# that reference SOAR_HOME / out/ keep working regardless of build system.
-# Both Debug and Release land in out/ — the most-recent build wins, matching
-# the historical SCons behavior so SOAR_HOME references just work.
-set(SOAR_OUT_DIR "${CMAKE_SOURCE_DIR}/out")
+# layout (except when driven by scikit-build-core / pip, which must keep build
+# artifacts inside CMAKE_BINARY_DIR rather than dirtying the source tree).
+if(SKBUILD)
+  set(SOAR_OUT_DIR "${CMAKE_BINARY_DIR}/out")
+else()
+  set(SOAR_OUT_DIR "${CMAKE_SOURCE_DIR}/out")
+endif()
+file(MAKE_DIRECTORY "${SOAR_OUT_DIR}")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${SOAR_OUT_DIR}")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${SOAR_OUT_DIR}")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${SOAR_OUT_DIR}")
@@ -114,6 +124,9 @@ set(SOURCES
   Core/shared/shared.cxx
   Core/CLI/CommandLineInterface.cxx
 )
+if(SOAR_BUNDLED_SQLITE)
+  list(APPEND SOURCES Core/SoarKernel/sqlite/sqlite3.c)
+endif()
 
 file(GLOB_RECURSE HEADERS
   "Core/CLI/src/*.h"
@@ -160,15 +173,32 @@ file(GLOB PUBLIC_HEADERS_MSVC "Core/shared/msvc/*.h")
 # Add additional files/dependencies if SVS is enabled
 if(SVS)
   message(STATUS "Soar: Enabling SVS")
-  find_package(asio REQUIRED)
-  find_package(Eigen3 REQUIRED)
+  if(NOT SKBUILD)
+    find_package(asio QUIET)
+    find_package(Eigen3 QUIET)
+  endif()
 
   # Build ccd as a static library (conan's libccd does not work for our needs)
   add_subdirectory(Core/SVS/ccd)
 
-  list(APPEND SOURCES
-    Core/SVS/SVS_cmake.cxx
-  )
+  if(asio_FOUND AND Eigen3_FOUND)
+    list(APPEND SOURCES
+      Core/SVS/SVS_cmake.cxx
+    )
+  else()
+    message(STATUS "Soar: Using bundled in-tree SVS Eigen headers and native socket drawer")
+    set(SOAR_BUNDLED_SVS_DEPS TRUE)
+    list(APPEND SOURCES
+      Core/SVS/SVS.cxx
+    )
+    if(WIN32)
+      list(APPEND SOURCES Core/SVS/src/windows/platform_specific.cpp)
+    elseif(APPLE)
+      list(APPEND SOURCES Core/SVS/src/osx/platform_specific.cpp)
+    else()
+      list(APPEND SOURCES Core/SVS/src/posix/platform_specific.cpp)
+    endif()
+  endif()
 
   file(GLOB_RECURSE SVS_HEADERS
     "Core/SVS/src/*.h"
@@ -209,7 +239,18 @@ target_include_directories(${SOAR_LIB} PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Core/shared>
   $<INSTALL_INTERFACE:include/soar>
 )
-target_link_libraries(${SOAR_LIB} PUBLIC SQLite::SQLite3)
+if(SOAR_BUNDLED_SQLITE)
+  find_package(Threads REQUIRED)
+  target_include_directories(${SOAR_LIB} PRIVATE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Core/SoarKernel/sqlite>
+  )
+  target_link_libraries(${SOAR_LIB} PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+  if(WIN32)
+    target_link_libraries(${SOAR_LIB} PRIVATE advapi32 ws2_32)
+  endif()
+else()
+  target_link_libraries(${SOAR_LIB} PUBLIC SQLite::SQLite3)
+endif()
 
 if(SVS)
   target_include_directories(${SOAR_LIB} PUBLIC
@@ -219,11 +260,31 @@ if(SVS)
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Core/SVS/src/commands>
   )
 
-  target_link_libraries(${SOAR_LIB} PUBLIC asio::asio)
-  target_link_libraries(${SOAR_LIB} PUBLIC Eigen3::Eigen)
+  if(SOAR_BUNDLED_SVS_DEPS)
+    target_include_directories(${SOAR_LIB} PRIVATE
+      $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Core/SVS/src/models>
+      $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Core/SVS/eigen>
+    )
+    target_compile_definitions(${SOAR_LIB} PRIVATE EIGEN_DONT_ALIGN)
+    if(WIN32)
+      target_include_directories(${SOAR_LIB} PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Core/SVS/src/windows>)
+      if(MSVC)
+        target_compile_options(${SOAR_LIB} PRIVATE /wd4307 /wd4308)
+      endif()
+    elseif(APPLE)
+      target_include_directories(${SOAR_LIB} PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Core/SVS/src/osx>)
+      target_compile_options(${SOAR_LIB} PRIVATE -Wno-enum-compare)
+    else()
+      target_include_directories(${SOAR_LIB} PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Core/SVS/src/posix>)
+      target_compile_options(${SOAR_LIB} PRIVATE -Wno-enum-compare)
+    endif()
+  else()
+    target_link_libraries(${SOAR_LIB} PUBLIC asio::asio)
+    target_link_libraries(${SOAR_LIB} PUBLIC Eigen3::Eigen)
+  endif()
   target_link_libraries(${SOAR_LIB} PUBLIC ccd)
 
-  # asio requires _WIN32_WINNT >= 0x0601 (Windows 7+)
+  # asio / Winsock requires _WIN32_WINNT >= 0x0601 (Windows 7+)
   if(WIN32)
     target_compile_definitions(${SOAR_LIB} PRIVATE _WIN32_WINNT=0x0601)
   endif()
