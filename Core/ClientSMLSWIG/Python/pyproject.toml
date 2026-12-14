@@ -139,6 +139,11 @@ build = "cp312-*"
 environment = { PYTHONUTF8 = "1", PYTHONIOENCODING = "utf-8" }
 test-command = "python {project}/Core/ClientSMLSWIG/Python/TestPythonSML.py"
 
+[tool.cibuildwheel.macos]
+# Match CMakeLists.txt's CMAKE_OSX_DEPLOYMENT_TARGET = 13.0 so delocate-wheel
+# and the wheel platform tag agree with the compiled Mach-O load commands.
+environment = { MACOSX_DEPLOYMENT_TARGET = "13.0", PYTHONUTF8 = "1", PYTHONIOENCODING = "utf-8" }
+
 [tool.cibuildwheel.windows]
 # For windows, bundle the MSVC runtime DLLs alongside Soar.dll inside the wheel.
 before-build = "pip install delvewheel"
