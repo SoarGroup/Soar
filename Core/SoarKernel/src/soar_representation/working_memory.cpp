@@ -185,6 +185,12 @@ void remove_wme_from_wm(agent* thisAgent, wme* w)
             if (w->gds->goal) w->gds->goal->id->gds = NIL;
             thisAgent->memoryManager->free_with_pool(MP_gds, w->gds);
         }
+        /* The WME is off the GDS list now (and the GDS may be freed), so it must
+         * not keep pointing at it: an instantiation that still holds this WME in
+         * its conditions would otherwise unlink it from that list a second time. */
+        w->gds = NIL;
+        w->gds_next = NIL;
+        w->gds_prev = NIL;
     }
 }
 
