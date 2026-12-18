@@ -2639,13 +2639,20 @@ void remove_existing_context_and_descendents(agent* thisAgent, Symbol* goal)
 
     remove_wme_list_from_wm(thisAgent, goal->id->impasse_wmes);
     goal->id->impasse_wmes = NIL;
-    /* If there was a GDS for this goal, we want to set the pointer for the
-       goal to NIL to indicate it no longer exists.
-       BUG: We probably also need to make certain that the GDS doesn't need
-       to be free'd here as well. */
+    /* If there was a GDS for this goal, free it immediately if no WMEs are
+       on it; otherwise clear its goal pointer so the last WME removed from it
+       later will free it. */
     if (goal->id->gds != NIL)
     {
-        goal->id->gds->goal = NIL;
+        if (goal->id->gds->wmes_in_gds == NIL)
+        {
+            thisAgent->memoryManager->free_with_pool(MP_gds, goal->id->gds);
+            goal->id->gds = NIL;
+        }
+        else
+        {
+            goal->id->gds->goal = NIL;
+        }
     }
     /* If we remove a goal WME, then we have to transfer any already existing
        retractions to the nil-goal list on the current agent.  We should be

@@ -773,6 +773,99 @@ void MiscTests::testGDSPromotedSupport()
         stack = agent->ExecuteCommandLine("print --stack");
         assertTrue(stack.find("==>S: S2 ") == std::string::npos);
     }
+
+    // #593: Removed WME held in an older co-existing acceptable preference's instantiation must not
+    //       keep a stale w->gds pointer across MP_gds pool reuse or be added to a GDS by elaborate_gds,
+    //       and removing a subgoal with an empty GDS must not leak its MP_gds block.
+    {
+        tearDown(false);
+        setUp();
+        // Regression test for #593: a WME removed from WM (freeing its subgoal GDS back to MP_gds,
+        // which a new subgoal GDS then reuses) can remain alive via an unevaluated o-support
+        // instantiation on a pre-existing WME.  When an i-supported preference later takes the head
+        // of that slot and a new o-supported rule backtraces through all slot preferences, elaborate_gds
+        // must skip the removed WME rather than unlinking its stale gds pointer from the reused GDS
+        // or splicing the removed WME onto the superstate GDS.
+        agent->ExecuteCommandLine("excise --all");
+        agent->ExecuteCommandLine("init-soar");
+        agent->ExecuteCommandLine("chunk never");
+
+        const char* gds593Rules[] = {
+            "sp {s2*base-bridge (state <s> ^superstate <s1>) (<s1> ^superstate nil -^io.input-link.drop-bridge yes) --> (<s> ^bridge yes +)}",
+            "sp {s2*p-init (state <s> ^superstate <s1> -^temp -^sub1-done) (<s1> ^superstate nil) --> (<s> ^operator <o> + >) (<o> ^name init-temp)}",
+            "sp {s2*a-init (state <s> ^operator.name init-temp) --> (<s> ^temp yes)}",
+            "sp {s2*p-sub1 (state <s> ^superstate.superstate nil ^temp yes -^sub1-done) --> (<s> ^operator <o> +) (<o> ^name op-sub1)}",
+            "sp {s3*p-mark (state <s> ^superstate.operator.name op-sub1 -^marked) --> (<s> ^operator <o> + >) (<o> ^name mark)}",
+            "sp {s3*a-mark (state <s> ^operator.name mark ^superstate.temp yes) --> (<s> ^marked yes)}",
+            "sp {s3*p-ret (state <s> ^superstate.operator.name op-sub1 ^marked yes) --> (<s> ^operator <o> +) (<o> ^name ret)}",
+            "sp {s3*a-ret :o-support (state <s> ^operator.name ret ^superstate <s2>) --> (<s2> ^sub1-done yes)}",
+            "sp {s2*p-bridge (state <s> ^superstate.superstate nil ^sub1-done yes -^bridged) --> (<s> ^operator <o> + >) (<o> ^name make-bridge)}",
+            "sp {s2*a-bridge (state <s> ^operator.name make-bridge ^temp yes) --> (<s> ^bridge yes)}",
+            "sp {s2*a-bridged (state <s> ^operator.name make-bridge) --> (<s> ^bridged yes)}",
+            "sp {s2*p-drop (state <s> ^superstate.superstate nil ^bridged yes ^temp yes) --> (<s> ^operator <o> + >) (<o> ^name drop-temp)}",
+            "sp {s2*a-drop (state <s> ^operator.name drop-temp ^temp yes) --> (<s> ^temp yes -)}",
+            "sp {s2*p-sub2 (state <s> ^superstate.superstate nil ^bridged yes -^temp) --> (<s> ^operator <o> +) (<o> ^name op-sub2)}",
+            "sp {s3*p-hold (state <s> ^superstate.operator.name op-sub2 -^hold) --> (<s> ^operator <o> + >) (<o> ^name hold)}",
+            "sp {s3*a-hold (state <s> ^operator.name hold ^superstate.superstate.io.input-link.live yes) --> (<s> ^hold yes)}",
+            "sp {s2*isup-bridge :i-support (state <s> ^superstate <s1> ^operator.name op-sub2) (<s1> ^superstate nil ^io.input-link <il>) (<il> ^arm yes -^drop-bridge yes) --> (<s> ^bridge yes + ^ready yes)}",
+            "sp {s2*trig :o-support (state <s> ^superstate.superstate nil ^ready yes ^bridge yes -^triggered) --> (<s> ^triggered yes)}",
+            "sp {s2*drop-bridge :o-support (state <s> ^superstate <s1> ^bridge yes) (<s1> ^superstate nil ^io.input-link.drop-bridge yes) --> (<s> ^bridge yes -)}",
+        };
+        for (const char* rule : gds593Rules)
+        {
+            agent->ExecuteCommandLine(rule);
+            assertTrue_msg(std::string("#593 failed sourcing rule: ") + rule, agent->GetLastCommandLineResult());
+        }
+
+        sml::Identifier* il = agent->GetInputLink();
+        sml::StringElement* w_live = il->CreateStringWME("live", "yes");
+        sml::StringElement* w_arm = il->CreateStringWME("arm", "no");
+        sml::StringElement* w_drop_bridge = il->CreateStringWME("drop-bridge", "no");
+        agent->Commit();
+
+        agent->RunSelf(12);
+        w_arm->Update("yes");
+        agent->Commit();
+        agent->RunSelf(2);
+
+        std::string gds_after = agent->ExecuteCommandLine("print --gds");
+        assertTrue_msg("#593 stale removed WME wiped ^live yes from active subgoal GDS: " + gds_after,
+                       gds_after.find("^live yes") != std::string::npos);
+        assertTrue_msg("#593 removed WME ^temp yes was spliced onto GDS: " + gds_after,
+                       gds_after.find("^temp yes") == std::string::npos);
+
+        // Now reject ^bridge yes so s2*a-bridge's preference leaves TM and deallocates W_temp to MP_wme;
+        // churn MP_wme and verify neither S2's GDS nor S4's GDS holds a dangling WME or freed GDS pointer.
+        w_drop_bridge->Update("yes");
+        sml::StringElement* w_churn1 = il->CreateStringWME("churn1", "a");
+        sml::StringElement* w_churn2 = il->CreateStringWME("churn2", "b");
+        agent->Commit();
+        agent->RunSelf(2);
+
+        std::string gds_after_dealloc = agent->ExecuteCommandLine("print --gds");
+        assertTrue_msg("#593 GDS corrupted after support instantiation deallocation: " + gds_after_dealloc,
+                       gds_after_dealloc.find("^live yes") != std::string::npos &&
+                       gds_after_dealloc.find("^temp yes") == std::string::npos);
+
+        // Changing ^live must cleanly retract the op-sub2 substate (S4) via its intact GDS.
+        std::string s4_check_before = agent->ExecuteCommandLine("print S4");
+        assertTrue_msg("#593 expected S4 substate with ^hold yes before ^live update: " + s4_check_before,
+                       s4_check_before.find("^hold yes") != std::string::npos);
+
+        w_live->Update("no");
+        agent->Commit();
+        agent->RunSelf(1);
+        std::string stack_after = agent->ExecuteCommandLine("print --stack");
+        assertTrue_msg("#593 S4 failed to retract when ^live changed: " + stack_after,
+                       stack_after.find("S4") == std::string::npos);
+
+        w_churn1->DestroyWME();
+        w_churn2->DestroyWME();
+        w_drop_bridge->DestroyWME();
+        w_arm->DestroyWME();
+        w_live->DestroyWME();
+        agent->Commit();
+    }
 }
 
 void MiscTests::testReteAndSupportDefects()
