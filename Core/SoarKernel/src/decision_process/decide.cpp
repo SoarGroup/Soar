@@ -2270,8 +2270,16 @@ void decide_non_context_slot(agent* thisAgent, slot* s)
                 /* Find the highest level preference that is not the top level */
                 goal_stack_level    current_highest_level = LOWEST_POSSIBLE_GOAL_LEVEL;
                 Symbol*             current_highest_goal = NULL;
-                for (pref = w->preference; pref != NIL; pref = pref->next)
+                /* pref->next runs through every acceptable preference in the slot,
+                 * including those for other values of the attribute.  Only the
+                 * preferences for this WME's value support it, so only they decide
+                 * its GDS level and which instantiations are backtraced. */
+                for (pref = s->preferences[ACCEPTABLE_PREFERENCE_TYPE]; pref != NIL; pref = pref->next)
                 {
+                    if (pref->value != w->value)
+                    {
+                        continue;
+                    }
                     if ((pref->o_supported == true) && (pref->level != TOP_GOAL_LEVEL) &&
                         (pref->inst->match_goal_level != TOP_GOAL_LEVEL) &&
                         (pref->inst->match_goal_level < current_highest_level))
@@ -2295,8 +2303,12 @@ void decide_non_context_slot(agent* thisAgent, slot* s)
                  *          will be explored in elaborate_gds().
                  */
 
-                for (pref = w->preference; pref != NIL; pref = pref->next)
+                for (pref = s->preferences[ACCEPTABLE_PREFERENCE_TYPE]; pref != NIL; pref = pref->next)
                 {
+                    if (pref->value != w->value)
+                    {
+                        continue;
+                    }
                     if ((pref->inst->GDS_evaluated_already == false) && (pref->inst->match_goal_level == current_highest_level))
                     {
                         uniquely_add_to_head_of_dll(thisAgent, pref->inst);

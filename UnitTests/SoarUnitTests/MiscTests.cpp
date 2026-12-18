@@ -2232,3 +2232,37 @@ void MiscTests::testSanitizerAndPushArchitecture()
     }
 }
 
+void MiscTests::testGDSOtherValueSupport()
+{
+    // An i-supported WME added to a slot that already holds an o-supported
+    // value must not put its own dependencies into the GDS: they do not
+    // support any o-supported WME.
+    for (const char* mode : {"never", "always"})
+    {
+        tearDown(false);
+        setUp();
+        agent->ExecuteCommandLine("excise --all");
+        agent->ExecuteCommandLine((std::string("chunk ") + mode).c_str());
+        source("gds-other-value-support.soar");
+        sml::Identifier* il = agent->GetInputLink();
+        il->CreateStringWME("a", "yes");
+        sml::StringElement* b = il->CreateStringWME("b", "no");
+        agent->Commit();
+        agent->RunSelf(3);
+        b->Update("yes");
+        agent->Commit();
+        agent->RunSelf(1);
+        std::string wm = agent->ExecuteCommandLine("print S2 -d 1");
+        assertTrue_msg(std::string(mode) + ": " + wm, wm.find("^mark persistent") != std::string::npos);
+        assertTrue_msg(std::string(mode) + ": " + wm, wm.find("^mark current") != std::string::npos);
+        std::string gds = agent->ExecuteCommandLine("print --gds");
+        assertTrue_msg(std::string(mode) + ": " + gds, gds.find("^a yes") != std::string::npos);
+        assertTrue_msg(std::string(mode) + ": " + gds, gds.find("^b yes") == std::string::npos);
+        b->Update("no");
+        agent->Commit();
+        agent->RunSelf(1);
+        std::string stack = agent->ExecuteCommandLine("print --stack");
+        assertTrue_msg(std::string(mode) + ": state removed by an i-supported value's dependency\n" + stack,
+            stack.find("==>S: S2 ") != std::string::npos);
+    }
+}

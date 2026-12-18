@@ -72,6 +72,9 @@ public:
     TEST(testGDSIndependentDependencies, -1)
     void testGDSIndependentDependencies();
 
+    TEST(testGDSOtherValueSupport, -1)
+    void testGDSOtherValueSupport();
+
     TEST(testGDSPromotedSupport, -1)
     void testGDSPromotedSupport();
 
