@@ -2264,5 +2264,46 @@ void MiscTests::testGDSOtherValueSupport()
         std::string stack = agent->ExecuteCommandLine("print --stack");
         assertTrue_msg(std::string(mode) + ": state removed by an i-supported value's dependency\n" + stack,
             stack.find("==>S: S2 ") != std::string::npos);
+
+        // Same-value case: when a reject lifts on a WME that holds both an o-supported
+        // preference and an i-supported preference, only the o-supported preference's
+        // dependencies belong in the GDS.
+        tearDown(false);
+        setUp();
+        agent->ExecuteCommandLine("excise --all");
+        agent->ExecuteCommandLine((std::string("chunk ") + mode).c_str());
+        source("gds-other-value-support.soar");
+        agent->ExecuteCommandLine(
+            "sp {elaborate-mark-persistent-isup :i-support\n"
+            " (state <s> ^superstate <top> ^operator.name build)\n"
+            " (<top> ^io.input-link <il>) (<il> ^c yes)\n"
+            " --> (<s> ^mark persistent +)\n"
+            "}\n"
+            "sp {hold-reject :i-support\n"
+            " (state <s> ^superstate <top>)\n"
+            " (<top> ^io.input-link.hold yes)\n"
+            " --> (<s> ^mark persistent -)\n"
+            "}"
+        );
+        il = agent->GetInputLink();
+        il->CreateStringWME("a", "yes");
+        sml::StringElement* c = il->CreateStringWME("c", "yes");
+        sml::StringElement* hold = il->CreateStringWME("hold", "yes");
+        agent->Commit();
+        agent->RunSelf(3);
+        hold->Update("no");
+        agent->Commit();
+        agent->RunSelf(1);
+        wm = agent->ExecuteCommandLine("print S2 -d 1");
+        assertTrue_msg(std::string(mode) + ": " + wm, wm.find("^mark persistent") != std::string::npos);
+        gds = agent->ExecuteCommandLine("print --gds");
+        assertTrue_msg(std::string(mode) + ": " + gds, gds.find("^a yes") != std::string::npos);
+        assertTrue_msg(std::string(mode) + ": " + gds, gds.find("^c yes") == std::string::npos);
+        c->Update("no");
+        agent->Commit();
+        agent->RunSelf(1);
+        stack = agent->ExecuteCommandLine("print --stack");
+        assertTrue_msg(std::string(mode) + ": state removed by co-existing i-support on same value\n" + stack,
+            stack.find("==>S: S2 ") != std::string::npos);
     }
 }

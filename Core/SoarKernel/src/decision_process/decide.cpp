@@ -2309,7 +2309,8 @@ void decide_non_context_slot(agent* thisAgent, slot* s)
                     {
                         continue;
                     }
-                    if ((pref->inst->GDS_evaluated_already == false) && (pref->inst->match_goal_level == current_highest_level))
+                    if ((pref->o_supported == true) && (pref->level != TOP_GOAL_LEVEL) &&
+                        (pref->inst->GDS_evaluated_already == false) && (pref->inst->match_goal_level == current_highest_level))
                     {
                         uniquely_add_to_head_of_dll(thisAgent, pref->inst);
                         pref->inst->GDS_evaluated_already = true;
