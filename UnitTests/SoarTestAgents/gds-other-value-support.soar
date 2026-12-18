@@ -1,0 +1,16 @@
+sp {propose-build
+ (state <s> ^superstate <top>) (<top> ^superstate nil)
+ --> (<s> ^operator <o> +) (<o> ^name build)
+}
+# o-supported value of ^mark: depends on ^a
+sp {apply-mark-persistent
+ (state <s> ^superstate <top> ^operator.name build)
+ (<top> ^io.input-link <il>) (<il> ^a yes)
+ --> (<s> ^mark persistent)
+}
+# i-supported value of the same slot: depends on ^b, which must not enter the GDS
+sp {elaborate-mark-current
+ (state <s> ^superstate <top>)
+ (<top> ^io.input-link <il>) (<il> ^b yes)
+ --> (<s> ^mark current)
+}
