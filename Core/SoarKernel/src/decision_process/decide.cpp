@@ -3824,6 +3824,16 @@ void elaborate_gds(agent* thisAgent)
              * positive ones figured out */
 
             wme_matching_this_cond = cond->bt.wme_;
+
+            /* A support instantiation reached by backtracing can still hold a WME
+             * that has already left working memory.  It cannot be a ground of the
+             * goal, and putting it on a GDS list would leave a dangling entry once
+             * it is deallocated. */
+            if (wme_matching_this_cond->removed_from_wm)
+            {
+                continue;
+            }
+
             wme_goal_level         = cond->bt.level;
             pref_for_this_wme = wme_matching_this_cond->preference;
 
@@ -3943,6 +3953,11 @@ void elaborate_gds(agent* thisAgent)
                                 wme* fake_inst_wme_cond;
 
                                 fake_inst_wme_cond = pref_for_this_wme->inst->top_of_instantiated_conditions->bt.wme_;
+                                if (fake_inst_wme_cond->removed_from_wm)
+                                {
+                                    /* Already out of working memory: not a ground (see above). */
+                                    continue;
+                                }
                                 if (fake_inst_wme_cond->gds != NIL)
                                 {
                                     /* Then we want to check and see if the old GDS value should be changed */
