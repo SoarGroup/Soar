@@ -7,6 +7,7 @@
 #include "sml_Names.h"
 #include "stats.h"
 
+#include <cstring>
 #include <iostream>
 #include <stdlib.h>
 
@@ -41,8 +42,29 @@
 
 #define POOL_NAME_ERR_MSG_LENGTH = 64 + 2 * MAX_POOL_NAME_LENGTH
 
+static thread_local Memory_Manager* t_ActiveMPM = NULL;
+
+Memory_Manager& Memory_Manager::Get_MPM()
+{
+    if (t_ActiveMPM)
+    {
+        return *t_ActiveMPM;
+    }
+    static Memory_Manager s_DefaultInstance;
+    return s_DefaultInstance;
+}
+
+Memory_Manager* Memory_Manager::Set_Thread_MPM(Memory_Manager* pMPM)
+{
+    Memory_Manager* pPrev = t_ActiveMPM;
+    t_ActiveMPM = pMPM;
+    return pPrev;
+}
+
 Memory_Manager::Memory_Manager()
 {
+    memset(memory_pools, 0, sizeof(memory_pools));
+    memory_pools_in_use = NIL;
     memory_for_usage_overhead = memory_for_usage + STATS_OVERHEAD_MEM_USAGE;
 
     for (int i = 0; i < NUM_MEM_USAGE_CODES; i++)

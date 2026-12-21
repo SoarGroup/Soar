@@ -18,6 +18,27 @@
 #include "print.h"
 #include "soar_instance.h"
 
+#include <cstring>
+
+static thread_local Output_Manager* t_ActiveOM = NULL;
+
+Output_Manager& Output_Manager::Get_OM()
+{
+    if (t_ActiveOM)
+    {
+        return *t_ActiveOM;
+    }
+    static Output_Manager s_DefaultInstance;
+    return s_DefaultInstance;
+}
+
+Output_Manager* Output_Manager::Set_Thread_OM(Output_Manager* pOM)
+{
+    Output_Manager* pPrev = t_ActiveOM;
+    t_ActiveOM = pOM;
+    return pPrev;
+}
+
 bool is_DT_mode_enabled(TraceMode mode) { return Output_Manager::Get_OM().is_trace_enabled(mode); }
 
 AgentOutput_Info::AgentOutput_Info()
@@ -105,6 +126,9 @@ void Output_Manager::print_output_modes(trace_mode_info mode_info_to_print[num_t
 Output_Manager::Output_Manager()
 {
     m_defaultAgent = NIL;
+    global_printer_output_column = 1;
+    memset(settings, 0, sizeof(settings));
+    memset(saved_mode_info, 0, sizeof(saved_mode_info));
     m_params = new OM_Parameters(NULL, settings);
     m_pre_string = strdup("          ");
     m_post_string = NULL;
@@ -113,8 +137,9 @@ Output_Manager::Output_Manager()
 
     initialize_debug_trace(mode_info);
     #ifndef SOAR_RELEASE_VERSION
-        set_output_params_global(true);
-        debug_set_mode_info(mode_info, true);
+        bool enableDebug = !Soar_Instance::Get_Soar_Instance().was_run_from_unit_test();
+        set_output_params_global(enableDebug);
+        debug_set_mode_info(mode_info, enableDebug);
     #else
         set_output_params_global(false);
         debug_set_mode_info(mode_info, false);

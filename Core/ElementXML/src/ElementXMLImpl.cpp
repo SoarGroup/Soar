@@ -26,9 +26,10 @@
 #include "ElementXMLImpl.h"
 
 #include <algorithm>    // For "for_each"
+#include <mutex>
 
 #ifndef HAVE_ATOMICS
-bool global_locks_initialized = false;
+static std::once_flag s_global_locks_once;
 static const size_t NUM_LOCKS = 16;
 
 // define NUM_BITS
@@ -56,7 +57,7 @@ size_t tickers[NUM_LOCKS];
 static inline void elementxml_atomic_init()
 {
 #ifndef HAVE_ATOMICS
-    if (!global_locks_initialized)
+    std::call_once(s_global_locks_once, []()
     {
         for (size_t i = 0; i < NUM_LOCKS; ++i)
         {
@@ -69,8 +70,7 @@ static inline void elementxml_atomic_init()
             pthread_mutex_init(&(global_locks[i]), &attr);
 #endif // !_MSC_VER
         }
-        global_locks_initialized = true;
-    }
+    });
 #endif // !HAVE_ATOMICS
 }
 

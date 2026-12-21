@@ -42,6 +42,7 @@
 
 #include <cassert>
 #include <ctype.h>
+#include <mutex>
 #include "run_soar.h"
 #include <stdlib.h>
 
@@ -1022,26 +1023,28 @@ char extra_tio_constituents[] = "+-._";
 
 void init_soar_io(agent* thisAgent)
 {
-    unsigned int i;
-
     thisAgent->memoryManager->init_memory_pool(MP_output_link, sizeof(output_link), "output link");
     thisAgent->memoryManager->init_memory_pool(MP_io_wme, sizeof(io_wme), "io wme");
 
-    /* --- setup constituent_char array --- */
-    for (i = 0; i < 256; i++)
+    static std::once_flag s_tio_once;
+    std::call_once(s_tio_once, []()
     {
-        tio_constituent_char[i] = (isalnum(i) != 0);
-    }
-    for (i = 0; i < strlen(extra_tio_constituents); i++)
-    {
-        tio_constituent_char[static_cast<int>(extra_tio_constituents[i])] = true;
-    }
+        /* --- setup constituent_char array --- */
+        for (unsigned int i = 0; i < 256; i++)
+        {
+            tio_constituent_char[i] = (isalnum(i) != 0);
+        }
+        for (unsigned int i = 0; i < strlen(extra_tio_constituents); i++)
+        {
+            tio_constituent_char[static_cast<int>(extra_tio_constituents[i])] = true;
+        }
 
-    /* --- setup whitespace array --- */
-    for (i = 0; i < 256; i++)
-    {
-        tio_whitespace[i] = (isspace(i) != 0);
-    }
-    tio_whitespace[static_cast<int>('\n')] = false; /* for text i/o, crlf isn't whitespace */
+        /* --- setup whitespace array --- */
+        for (unsigned int i = 0; i < 256; i++)
+        {
+            tio_whitespace[i] = (isspace(i) != 0);
+        }
+        tio_whitespace[static_cast<int>('\n')] = false; /* for text i/o, crlf isn't whitespace */
+    });
 }
 

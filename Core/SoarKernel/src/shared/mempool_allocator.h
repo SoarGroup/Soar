@@ -40,6 +40,9 @@ namespace soar_module
     template <class T>
     class soar_memory_pool_allocator
     {
+        template <class U>
+        friend class soar_memory_pool_allocator;
+
         public:
             typedef T           value_type;
             typedef size_t      size_type;
@@ -60,29 +63,24 @@ namespace soar_module
 
             soar_memory_pool_allocator(agent* new_agent): memory_manager(NULL), mem_pool(NULL)
             {
-                // useful for debugging
-                // std::string temp_this( typeid( value_type ).name() );
                 memory_manager = &(Memory_Manager::Get_MPM());
                 mem_pool = memory_manager->get_memory_pool(sizeof(value_type));
             }
 
             soar_memory_pool_allocator(const soar_memory_pool_allocator& obj): memory_manager(NULL), mem_pool(NULL)
             {
-                // useful for debugging
-                // std::string temp_this( typeid( value_type ).name() );
-                memory_manager = &(Memory_Manager::Get_MPM());
+                memory_manager = obj.memory_manager ? obj.memory_manager : &(Memory_Manager::Get_MPM());
                 mem_pool = memory_manager->get_memory_pool(sizeof(value_type));
             }
 
             template <class _other>
             soar_memory_pool_allocator(const soar_memory_pool_allocator<_other>& other): memory_manager(NULL), mem_pool(NULL)
             {
-                    // useful for debugging
-                    // std::string temp_this( typeid( T ).name() );
-                    // std::string temp_other( typeid( _other ).name() );
-                    memory_manager = &(Memory_Manager::Get_MPM());
-                    mem_pool = memory_manager->get_memory_pool(sizeof(value_type));
+                memory_manager = other.memory_manager ? other.memory_manager : &(Memory_Manager::Get_MPM());
+                mem_pool = memory_manager->get_memory_pool(sizeof(value_type));
             }
+
+            Memory_Manager* get_memory_manager() const { return memory_manager; }
 
             pointer allocate(size_type n, const void* = 0)
             {
@@ -147,6 +145,9 @@ namespace soar_module
     template <class T>
     class soar_memory_pool_allocator_n
     {
+        template <class U>
+        friend class soar_memory_pool_allocator_n;
+
         public:
             typedef T           value_type;
             typedef size_t      size_type;
@@ -167,29 +168,24 @@ namespace soar_module
 
             soar_memory_pool_allocator_n(agent* new_agent): memory_manager(NULL), mem_pool(NULL)
             {
-                // useful for debugging
-                // std::string temp_this( typeid( value_type ).name() );
                 memory_manager = &(Memory_Manager::Get_MPM());
                 mem_pool = memory_manager->get_memory_pool(sizeof(value_type));
             }
 
             soar_memory_pool_allocator_n(const soar_memory_pool_allocator_n& obj): mem_pool(NULL), memory_manager(NULL)
             {
-                // useful for debugging
-                // std::string temp_this( typeid( value_type ).name() );
-                memory_manager = &(Memory_Manager::Get_MPM());
+                memory_manager = obj.memory_manager ? obj.memory_manager : &(Memory_Manager::Get_MPM());
                 mem_pool = memory_manager->get_memory_pool(sizeof(value_type));
             }
 
             template <class _other>
             soar_memory_pool_allocator_n(const soar_memory_pool_allocator_n<_other>& other): mem_pool(NULL), memory_manager(NULL)
             {
-                    // useful for debugging
-                    // std::string temp_this( typeid( T ).name() );
-                    // std::string temp_other( typeid( _other ).name() );
-                    memory_manager = &(Memory_Manager::Get_MPM());
-                    mem_pool = memory_manager->get_memory_pool(sizeof(value_type));
+                memory_manager = other.memory_manager ? other.memory_manager : &(Memory_Manager::Get_MPM());
+                mem_pool = memory_manager->get_memory_pool(sizeof(value_type));
             }
+
+            Memory_Manager* get_memory_manager() const { return memory_manager; }
 
             pointer allocate(size_type n, const void* = 0)
             {
@@ -263,10 +259,10 @@ namespace soar_module
             memory_pool* mem_pool;
 
     };
-    template<class T> bool operator==(const soar_memory_pool_allocator_n<T>&, const soar_memory_pool_allocator_n<T>&) { return true; }
-    template<class T> bool operator!=(const soar_memory_pool_allocator_n<T>&, const soar_memory_pool_allocator_n<T>&) { return false; }
-    template<class T> bool operator==(const soar_memory_pool_allocator<T>&, const soar_memory_pool_allocator<T>&) { return true; }
-    template<class T> bool operator!=(const soar_memory_pool_allocator<T>&, const soar_memory_pool_allocator<T>&) { return false; }
+    template<class T> bool operator==(const soar_memory_pool_allocator_n<T>& a, const soar_memory_pool_allocator_n<T>& b) { return a.get_memory_manager() == b.get_memory_manager(); }
+    template<class T> bool operator!=(const soar_memory_pool_allocator_n<T>& a, const soar_memory_pool_allocator_n<T>& b) { return a.get_memory_manager() != b.get_memory_manager(); }
+    template<class T> bool operator==(const soar_memory_pool_allocator<T>& a, const soar_memory_pool_allocator<T>& b) { return a.get_memory_manager() == b.get_memory_manager(); }
+    template<class T> bool operator!=(const soar_memory_pool_allocator<T>& a, const soar_memory_pool_allocator<T>& b) { return a.get_memory_manager() != b.get_memory_manager(); }
 #endif
 }
 #endif

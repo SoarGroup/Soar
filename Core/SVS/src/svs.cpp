@@ -361,7 +361,17 @@ svs::svs(agent* a)
     draw = new drawer();
 }
 
-bool svs::filter_dirty_bit = true;
+static thread_local bool s_svs_filter_dirty_bit = true;
+
+void svs::mark_filter_dirty_bit()
+{
+    s_svs_filter_dirty_bit = true;
+}
+
+bool svs::get_filter_dirty_bit()
+{
+    return s_svs_filter_dirty_bit;
+}
 
 svs::~svs()
 {
@@ -482,7 +492,7 @@ void svs::input_callback()
         (**i).update_cmd_results(SVS_READ_COMMAND);
     }
 
-    svs::filter_dirty_bit = false;
+    s_svs_filter_dirty_bit = false;
 }
 
 /*

@@ -44,6 +44,10 @@ namespace soarxml
     class ElementXML ;
 }
 
+class Memory_Manager ;
+class Output_Manager ;
+class MTRand ;
+
 namespace sml
 {
 
@@ -56,14 +60,17 @@ namespace sml
     class ConnectionManager ;
     class Events ;
 
-    // Acquires the per-KernelSML mutex (never released across callbacks) followed by
-    // the process-wide Soar kernel mutex protecting shared kernel singletons
-    // (Memory_Manager, Output_Manager, Soar_Instance, gSoarRand, etc.).
+    // Acquires the per-KernelSML mutex and binds this KernelSML's isolated
+    // Memory_Manager, Output_Manager, and RNG onto the executing thread so
+    // independent KernelSML instances run concurrently with zero global lock.
     class EXPORT KernelExecutionLock
     {
         private:
             KernelSML* m_pKernel ;
             soar_thread::Mutex* m_pKernelMutex ;
+            Memory_Manager* m_pPrevMPM ;
+            Output_Manager* m_pPrevOM ;
+            MTRand* m_pPrevRNG ;
             KernelExecutionLock(KernelExecutionLock const&) ;
             KernelExecutionLock& operator=(KernelExecutionLock const&) ;
 
@@ -103,7 +110,20 @@ namespace sml
             friend class KernelExecutionLock ;
             
         protected:
-        
+
+            struct KernelOwnedManagers
+            {
+                Memory_Manager* pMemoryManager ;
+                Output_Manager* pOutputManager ;
+                MTRand*         pRNG ;
+                KernelOwnedManagers() ;
+                ~KernelOwnedManagers() ;
+            } ;
+
+            // Declared FIRST so C++ destroys per-kernel Memory_Manager / Output_Manager
+            // AFTER m_CommandLineInterface and every other member of KernelSML.
+            KernelOwnedManagers m_Managers ;
+
             // On Windows this is set to the DLL's hModule handle.
             static void*        s_hModule ;
             

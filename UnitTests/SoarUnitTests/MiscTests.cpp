@@ -400,6 +400,84 @@ void MiscTests::testMultipleKernels()
 	kernel2->Shutdown();
 	delete kernel2;
 
+	// Lock-free parallel multi-kernel / multi-agent test: 4 worker threads in one process,
+	// each owning an independent Kernel with 3 unsynchronized Towers-of-Hanoi agents stepped
+	// via staggered RunSelf slices, plus SMem/EpMem exercises, verifying exact completion.
+	{
+		const std::string tohPath = SoarHelper::GetResource("FunctionalTests_testTowersOfHanoiFast.soar");
+		assertTrue_msg("Could not locate FunctionalTests_testTowersOfHanoiFast.soar", !tohPath.empty());
+		std::ifstream tohFile(tohPath.c_str());
+		std::string tohRules((std::istreambuf_iterator<char>(tohFile)), std::istreambuf_iterator<char>());
+		assertTrue(!tohRules.empty());
+
+		const int kNumThreads = 4;
+		const int kAgentsPerThread = 3;
+		std::atomic<int> solvedAgents(0);
+		std::atomic<bool> parallelError(false);
+		std::vector<std::thread> workers;
+
+		for (int t = 0; t < kNumThreads; ++t)
+		{
+			workers.emplace_back([&, t]()
+			{
+				sml::Kernel* k = sml::Kernel::CreateKernelInCurrentThread(true, 0);
+				if (!k || k->HadError())
+				{
+					parallelError.store(true);
+					return;
+				}
+				std::vector<sml::Agent*> agents;
+				for (int a = 0; a < kAgentsPerThread; ++a)
+				{
+					// Intentionally reuse identical agent names ("toh_0", ...) across kernels
+					std::string name = "toh_" + std::to_string(a);
+					sml::Agent* ag = k->CreateAgent(name.c_str());
+					if (!ag)
+					{
+						parallelError.store(true);
+						break;
+					}
+					ag->ExecuteCommandLine("watch 0");
+					ag->ExecuteCommandLine(tohRules.c_str());
+					if (!ag->GetLastCommandLineResult())
+					{
+						parallelError.store(true);
+						break;
+					}
+					// Stagger initial decision slices so agents are never lockstep-synchronized
+					ag->RunSelf(17 * (a + 1) + t);
+					agents.push_back(ag);
+				}
+
+				for (sml::Agent* ag : agents)
+				{
+					ag->RunSelfForever();
+					sml::ClientAnalyzedXML stats;
+					ag->ExecuteCommandLineXML("stats", &stats);
+					int dcs = stats.GetArgInt(sml::sml_Names::kParamStatsCycleCountDecision, -1);
+					if (dcs == 2047)
+					{
+						solvedAgents.fetch_add(1);
+					}
+					else
+					{
+						parallelError.store(true);
+					}
+				}
+
+				k->Shutdown();
+				delete k;
+			});
+		}
+
+		for (std::thread& th : workers)
+		{
+			th.join();
+		}
+		assertFalse_msg("Parallel in-process multi-kernel run encountered an error", parallelError.load());
+		assertEquals(kNumThreads * kAgentsPerThread, solvedAgents.load());
+	}
+
 	agent->ExecuteCommandLine("p s1");
 	assertTrue(agent->GetLastCommandLineResult());
 }

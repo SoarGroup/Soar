@@ -48,7 +48,7 @@ char const* IntElement::GetValueAsString() const
 {
     // note: this is a bit of a hack but the previous
     // hack casted around the member function's const keyword
-    static std::string temp; // c_str() needs to remain valid
+    static thread_local std::string temp; // c_str() needs to remain valid
     to_string(m_Value, temp);
     return temp.c_str() ;
 }

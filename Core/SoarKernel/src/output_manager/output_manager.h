@@ -14,6 +14,7 @@
 #define OUTPUT_MANAGER_H_
 
 #include "kernel.h"
+#include "Export.h"
 
 #include <string>
 #include <list>
@@ -66,18 +67,15 @@ class Output_Manager
         friend class action_record;
 
     public:
-        static Output_Manager& Get_OM()
-        {
-            static Output_Manager instance;
-            return instance;
-        }
-        virtual ~Output_Manager();
+        EXPORT static Output_Manager& Get_OM();
+        EXPORT static Output_Manager* Set_Thread_OM(Output_Manager* pOM);
+
+        EXPORT Output_Manager();
+        EXPORT virtual ~Output_Manager();
 
     private:
 
-        Output_Manager();
-
-        /* The following two functions are declared but not implemented to avoid copies of singletons */
+        /* The following two functions are declared but not implemented to avoid copies */
         Output_Manager(Output_Manager const&) {};
         void operator=(Output_Manager const&) {};
 

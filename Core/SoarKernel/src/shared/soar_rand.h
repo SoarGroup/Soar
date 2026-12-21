@@ -28,6 +28,7 @@
 #include "kernel.h"
 #include "Export.h"
 
+#include <atomic>
 #include <iostream>
 #include <limits.h>
 #include <stdio.h>
@@ -413,7 +414,7 @@ inline uint32_t MTRand::hash(time_t t, clock_t c)
     // Better than uint32(x) in case x is floating point in [0,1]
     // Based on code by Lawrence Kirby (fred@genesis.demon.co.uk)
 
-    static uint32_t differ = 0;  // guarantee time-based seeds will change
+    static std::atomic<uint32_t> differ(0);  // guarantee time-based seeds will change
 
     uint32_t h1 = 0;
     unsigned char* p = (unsigned char*) &t;
@@ -429,7 +430,7 @@ inline uint32_t MTRand::hash(time_t t, clock_t c)
         h2 *= UCHAR_MAX + 2U;
         h2 += p[j];
     }
-    return (h1 + differ++) ^ h2;
+    return (h1 + differ.fetch_add(1, std::memory_order_relaxed)) ^ h2;
 }
 
 
@@ -490,6 +491,9 @@ EXPORT void SoarSeedRNG();
 
 // seed with a provided value
 EXPORT void SoarSeedRNG(const uint32_t seed);
+
+// bind/restore per-kernel RNG on the executing thread
+EXPORT MTRand* SoarSetThreadRNG(MTRand* pRng);
 
 #endif  // SOAR_RAND_H
 

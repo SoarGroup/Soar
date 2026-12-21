@@ -5,7 +5,7 @@
 #endif
 %}
 
-%module Python_sml_ClientInterface
+%module(threads="1") Python_sml_ClientInterface
 %feature("autodoc","3");
 
 // handle windows calling convention, __declspec(dllimport), correctly
@@ -22,6 +22,7 @@
 	#include <algorithm>
 	#include <iostream>
 	#include <cstdint>
+	#include <mutex>
 
 	namespace sml {
 	class Agent;
@@ -42,6 +43,7 @@
 	};
 
 	std::list<PythonUserData*> callbackdatas;
+	std::mutex callbackdatas_mutex;
 
 	void show_exception_and_exit(const char *type, int id) {
 		PyTraceBack_Here(PyEval_GetFrame());
@@ -400,27 +402,34 @@
 	    pud->userdata = userData;
 
 	    // Save the callback data so we can free it later
-		callbackdatas.push_back(pud);
+		{
+			std::lock_guard<std::mutex> lock(callbackdatas_mutex);
+			callbackdatas.push_back(pud);
+		}
 
 	    return pud;
 	}
 
 	void ReleaseCallbackData(PythonUserData* pud) {
-		// Release callback data and remove from collection of those we need to release at shutdown
-		std::list<PythonUserData*>::iterator itr = find(callbackdatas.begin(), callbackdatas.end(), pud);
-		if(itr != callbackdatas.end()) {
-			callbackdatas.erase(itr);
+		// Remove under lock first, then delete outside lock because ~PythonUserData acquires the GIL
+		bool found = false;
+		{
+			std::lock_guard<std::mutex> lock(callbackdatas_mutex);
+			std::list<PythonUserData*>::iterator itr = find(callbackdatas.begin(), callbackdatas.end(), pud);
+			if(itr != callbackdatas.end()) {
+				callbackdatas.erase(itr);
+				found = true;
+			}
+		}
+		if (found) {
 			delete pud;
 		}
     }
 
     bool IsValidCallbackData(PythonUserData* pud) {
+		std::lock_guard<std::mutex> lock(callbackdatas_mutex);
 		std::list<PythonUserData*>::iterator itr = find(callbackdatas.begin(), callbackdatas.end(), pud);
-		if(itr == callbackdatas.end()) {
-			return false;
-		} else {
-			return true;
-		}
+		return itr != callbackdatas.end();
     }
 
 %}

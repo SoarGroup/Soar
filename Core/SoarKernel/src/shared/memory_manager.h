@@ -31,6 +31,7 @@
 #define MEMPOOL_MANAGER_H_
 
 #include "kernel.h"
+#include "Export.h"
 
 #include <unordered_map>
 #include <string>
@@ -120,12 +121,11 @@ class Memory_Manager
         friend class cli::CommandLineInterface;
 
     public:
-        static Memory_Manager& Get_MPM()
-        {
-            static Memory_Manager instance;
-            return instance;
-        }
-        virtual ~Memory_Manager();
+        EXPORT static Memory_Manager& Get_MPM();
+        EXPORT static Memory_Manager* Set_Thread_MPM(Memory_Manager* pMPM);
+
+        EXPORT Memory_Manager();
+        EXPORT virtual ~Memory_Manager();
 
         void init_memory_pool(MemoryPoolType mempool_index, size_t item_size, const char* name);
         void init_memory_pool_by_ptr(memory_pool* pThisPool, size_t item_size, const char* name);
@@ -146,9 +146,7 @@ class Memory_Manager
 
     private:
 
-        Memory_Manager();
-
-        /* The following two functions are declared but not implemented to avoid copies of singletons */
+        /* The following two functions are declared but not implemented to avoid copies */
         Memory_Manager(Memory_Manager const&) {};
         void operator=(Memory_Manager const&) {};
 

@@ -33,7 +33,7 @@ using namespace soarxml;
 // We store the last parsing error message here.
 // This is a bit inelegant, but makes it easier for the client to use this
 // interface from any language.
-static std::string s_LastParseErrorMessage ;
+static thread_local std::string s_LastParseErrorMessage ;
 
 inline static ElementXMLImpl* GetElementFromHandle(ElementXML_Handle hXML)
 {

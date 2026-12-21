@@ -199,15 +199,9 @@ class svs : public svs_interface, public cliproxy
         // dirty bit is true only if there has been a new command
         //   from soar or from SendSVSInput
         //   (no need to recheck filters)
-        static void mark_filter_dirty_bit()
-        {
-            svs::filter_dirty_bit = true;
-        }
+        static void mark_filter_dirty_bit();
 
-        static bool get_filter_dirty_bit()
-        {
-            return svs::filter_dirty_bit;
-        }
+        static bool get_filter_dirty_bit();
 
     private:
         void proc_input(svs_state* s);
@@ -226,8 +220,6 @@ class svs : public svs_interface, public cliproxy
         bool enabled;
         // when enabled is true but enabled_in_substates is false, only the top state is enabled
         bool enabled_in_substates = true;
-
-        static bool filter_dirty_bit;
 };
 
 #endif

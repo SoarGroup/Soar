@@ -83,7 +83,7 @@ void unserialize(int& v, std::istream& is)
 void serialize(double v, std::ostream& os)
 {
     static const size_t buf_len = 100;
-    static char buf[buf_len];
+    char buf[buf_len];
 
     int res = SNPRINTF(buf, buf_len, "%a", v);
     if (res >= buf_len)

@@ -3,6 +3,7 @@
 #include "platform_specific.h"
 #include <Windows.h>
 #include <iostream>
+#include <mutex>
 #include <ws2tcpip.h>
 
 void winsock_cleanup() {
@@ -13,16 +14,15 @@ SOCKET get_tcp_socket(const std::string &port) {
 	SOCKET sock = INVALID_SOCKET;
 	addrinfo hints, *name = NULL;
 
-	static bool winsock_initialized = false;
-	if (!winsock_initialized) {
+	static std::once_flag s_winsock_once;
+	std::call_once(s_winsock_once, []() {
 		WSADATA wsaData;
 		if (WSAStartup(MAKEWORD(2,2), &wsaData) != 0) {
 			std::cerr << "Winsock initialization failed" << std::endl;
 			exit(1);
 		}
 		atexit(winsock_cleanup);
-		winsock_initialized = true;
-	}
+	});
 
 	if ((sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)) == INVALID_SOCKET) {
 		std::cerr << "socket() failed" << std::endl;

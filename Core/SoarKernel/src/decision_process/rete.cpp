@@ -6772,8 +6772,8 @@ void remove_token_and_subtree(agent* thisAgent, token* root)
   false if any error occurred.
 ********************************************************************** */
 
-FILE* rete_fs_file;  /* File handle we're using -- "fs" for "fast-save" */
-bool rete_net_64; // used by reteload_eight_bytes, retesave_eight_bytes, BADBAD global, fix with rete_fs_file above
+static thread_local FILE* rete_fs_file;  /* File handle we're using -- "fs" for "fast-save" */
+static thread_local bool rete_net_64; // used by reteload_eight_bytes, retesave_eight_bytes
 
 /* ----------------------------------------------------------------------
                 Save/Load Bytes, Short and Long Integers
@@ -6878,7 +6878,7 @@ uint64_t reteload_eight_bytes(FILE* f)
    reteload_string_buf[].
 ---------------------------------------------------------------------- */
 
-char reteload_string_buf[4 * MAX_LEXEME_LENGTH];
+static thread_local char reteload_string_buf[4 * MAX_LEXEME_LENGTH];
 
 void retesave_string(const char* s, FILE* f)
 {
@@ -9647,75 +9647,71 @@ void init_rete(agent* thisAgent)
     {
         init_bnode_type_names(thisAgent);
         init_left_and_right_addition_routines();
-    });
 
-    //
-    // rete_test_routines is now statically initialized.
-    //
-    //for (i=0; i<256; i++) rete_test_routines[i] = error_rete_test_routine;
-    rete_test_routines[DISJUNCTION_RETE_TEST] = disjunction_rete_test_routine;
-    rete_test_routines[ID_IS_GOAL_RETE_TEST] = id_is_goal_rete_test_routine;
-    rete_test_routines[ID_IS_IMPASSE_RETE_TEST] = id_is_impasse_rete_test_routine;
-    rete_test_routines[UNARY_SMEM_LINK_RETE_TEST] = unary_smem_link_rete_test_routine;
-    rete_test_routines[UNARY_SMEM_LINK_NOT_RETE_TEST] = unary_smem_link_not_rete_test_routine;
-    rete_test_routines[CONSTANT_RELATIONAL_RETE_TEST +
-                       RELATIONAL_EQUAL_RETE_TEST] =
-                           constant_equal_rete_test_routine;
-    rete_test_routines[CONSTANT_RELATIONAL_RETE_TEST +
-                       RELATIONAL_NOT_EQUAL_RETE_TEST] =
-                           constant_not_equal_rete_test_routine;
-    rete_test_routines[CONSTANT_RELATIONAL_RETE_TEST +
-                       RELATIONAL_LESS_RETE_TEST] =
-                           constant_less_rete_test_routine;
-    rete_test_routines[CONSTANT_RELATIONAL_RETE_TEST +
-                       RELATIONAL_GREATER_RETE_TEST] =
-                           constant_greater_rete_test_routine;
-    rete_test_routines[CONSTANT_RELATIONAL_RETE_TEST +
-                       RELATIONAL_LESS_OR_EQUAL_RETE_TEST] =
-                           constant_less_or_equal_rete_test_routine;
-    rete_test_routines[CONSTANT_RELATIONAL_RETE_TEST +
-                       RELATIONAL_GREATER_OR_EQUAL_RETE_TEST] =
-                           constant_greater_or_equal_rete_test_routine;
-    rete_test_routines[CONSTANT_RELATIONAL_RETE_TEST +
-                       RELATIONAL_SAME_TYPE_RETE_TEST] =
-                           constant_same_type_rete_test_routine;
-    rete_test_routines[CONSTANT_RELATIONAL_RETE_TEST +
-                       RELATIONAL_SMEM_LINK_TEST] =
-                           constant_smem_link_rete_test_routine;
-    rete_test_routines[CONSTANT_RELATIONAL_RETE_TEST +
-                       RELATIONAL_SMEM_LINK_NOT_TEST] =
-                           constant_smem_link_not_rete_test_routine;
-    rete_test_routines[CONSTANT_RELATIONAL_RETE_TEST +
-                       RELATIONAL_CONSTANT_MATCH_TEST] =
-                           constant_constant_match_rete_test_routine;
-    rete_test_routines[VARIABLE_RELATIONAL_RETE_TEST +
-                       RELATIONAL_EQUAL_RETE_TEST] =
-                           variable_equal_rete_test_routine;
-    rete_test_routines[VARIABLE_RELATIONAL_RETE_TEST +
-                       RELATIONAL_NOT_EQUAL_RETE_TEST] =
-                           variable_not_equal_rete_test_routine;
-    rete_test_routines[VARIABLE_RELATIONAL_RETE_TEST +
-                       RELATIONAL_LESS_RETE_TEST] =
-                           variable_less_rete_test_routine;
-    rete_test_routines[VARIABLE_RELATIONAL_RETE_TEST +
-                       RELATIONAL_GREATER_RETE_TEST] =
-                           variable_greater_rete_test_routine;
-    rete_test_routines[VARIABLE_RELATIONAL_RETE_TEST +
-                       RELATIONAL_LESS_OR_EQUAL_RETE_TEST] =
-                           variable_less_or_equal_rete_test_routine;
-    rete_test_routines[VARIABLE_RELATIONAL_RETE_TEST +
-                       RELATIONAL_GREATER_OR_EQUAL_RETE_TEST] =
-                           variable_greater_or_equal_rete_test_routine;
-    rete_test_routines[VARIABLE_RELATIONAL_RETE_TEST +
-                       RELATIONAL_SAME_TYPE_RETE_TEST] =
-                           variable_same_type_rete_test_routine;
-    rete_test_routines[VARIABLE_RELATIONAL_RETE_TEST +
-                       RELATIONAL_SMEM_LINK_TEST] =
-                           variable_smem_link_rete_test_routine;
-    rete_test_routines[VARIABLE_RELATIONAL_RETE_TEST +
+        rete_test_routines[DISJUNCTION_RETE_TEST] = disjunction_rete_test_routine;
+        rete_test_routines[ID_IS_GOAL_RETE_TEST] = id_is_goal_rete_test_routine;
+        rete_test_routines[ID_IS_IMPASSE_RETE_TEST] = id_is_impasse_rete_test_routine;
+        rete_test_routines[UNARY_SMEM_LINK_RETE_TEST] = unary_smem_link_rete_test_routine;
+        rete_test_routines[UNARY_SMEM_LINK_NOT_RETE_TEST] = unary_smem_link_not_rete_test_routine;
+        rete_test_routines[CONSTANT_RELATIONAL_RETE_TEST +
+                           RELATIONAL_EQUAL_RETE_TEST] =
+                               constant_equal_rete_test_routine;
+        rete_test_routines[CONSTANT_RELATIONAL_RETE_TEST +
+                           RELATIONAL_NOT_EQUAL_RETE_TEST] =
+                               constant_not_equal_rete_test_routine;
+        rete_test_routines[CONSTANT_RELATIONAL_RETE_TEST +
+                           RELATIONAL_LESS_RETE_TEST] =
+                               constant_less_rete_test_routine;
+        rete_test_routines[CONSTANT_RELATIONAL_RETE_TEST +
+                           RELATIONAL_GREATER_RETE_TEST] =
+                               constant_greater_rete_test_routine;
+        rete_test_routines[CONSTANT_RELATIONAL_RETE_TEST +
+                           RELATIONAL_LESS_OR_EQUAL_RETE_TEST] =
+                               constant_less_or_equal_rete_test_routine;
+        rete_test_routines[CONSTANT_RELATIONAL_RETE_TEST +
+                           RELATIONAL_GREATER_OR_EQUAL_RETE_TEST] =
+                               constant_greater_or_equal_rete_test_routine;
+        rete_test_routines[CONSTANT_RELATIONAL_RETE_TEST +
+                           RELATIONAL_SAME_TYPE_RETE_TEST] =
+                               constant_same_type_rete_test_routine;
+        rete_test_routines[CONSTANT_RELATIONAL_RETE_TEST +
+                           RELATIONAL_SMEM_LINK_TEST] =
+                               constant_smem_link_rete_test_routine;
+        rete_test_routines[CONSTANT_RELATIONAL_RETE_TEST +
+                           RELATIONAL_SMEM_LINK_NOT_TEST] =
+                               constant_smem_link_not_rete_test_routine;
+        rete_test_routines[CONSTANT_RELATIONAL_RETE_TEST +
+                           RELATIONAL_CONSTANT_MATCH_TEST] =
+                               constant_constant_match_rete_test_routine;
+        rete_test_routines[VARIABLE_RELATIONAL_RETE_TEST +
+                           RELATIONAL_EQUAL_RETE_TEST] =
+                               variable_equal_rete_test_routine;
+        rete_test_routines[VARIABLE_RELATIONAL_RETE_TEST +
+                           RELATIONAL_NOT_EQUAL_RETE_TEST] =
+                               variable_not_equal_rete_test_routine;
+        rete_test_routines[VARIABLE_RELATIONAL_RETE_TEST +
+                           RELATIONAL_LESS_RETE_TEST] =
+                               variable_less_rete_test_routine;
+        rete_test_routines[VARIABLE_RELATIONAL_RETE_TEST +
+                           RELATIONAL_GREATER_RETE_TEST] =
+                               variable_greater_rete_test_routine;
+        rete_test_routines[VARIABLE_RELATIONAL_RETE_TEST +
+                           RELATIONAL_LESS_OR_EQUAL_RETE_TEST] =
+                               variable_less_or_equal_rete_test_routine;
+        rete_test_routines[VARIABLE_RELATIONAL_RETE_TEST +
+                           RELATIONAL_GREATER_OR_EQUAL_RETE_TEST] =
+                               variable_greater_or_equal_rete_test_routine;
+        rete_test_routines[VARIABLE_RELATIONAL_RETE_TEST +
+                           RELATIONAL_SAME_TYPE_RETE_TEST] =
+                               variable_same_type_rete_test_routine;
+        rete_test_routines[VARIABLE_RELATIONAL_RETE_TEST +
+                           RELATIONAL_SMEM_LINK_TEST] =
+                               variable_smem_link_rete_test_routine;
+        rete_test_routines[VARIABLE_RELATIONAL_RETE_TEST +
                            RELATIONAL_SMEM_LINK_NOT_TEST] =
                                variable_smem_link_not_rete_test_routine;
-    rete_test_routines[VARIABLE_RELATIONAL_RETE_TEST +
-                       RELATIONAL_CONSTANT_MATCH_TEST] =
-                           variable_constant_match_rete_test_routine;
+        rete_test_routines[VARIABLE_RELATIONAL_RETE_TEST +
+                           RELATIONAL_CONSTANT_MATCH_TEST] =
+                               variable_constant_match_rete_test_routine;
+    });
     }

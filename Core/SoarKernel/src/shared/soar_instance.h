@@ -34,7 +34,7 @@ class EXPORT Soar_Instance
 
         void                        Register_Library(sml::Kernel* pKernel, const char* pLibName, MessageFunction pMessageFunction);
         std::string                 Tcl_Message_Library(const char* pMessage);
-        bool                        is_Tcl_on() { return m_tcl_enabled; };
+        bool                        is_Tcl_on();
         std::string                 Message_Library(std::string &pMessage);
 
         void                        Register_Soar_AgentSML(char* pAgentName, sml::AgentSML* pSoarAgentSML);
@@ -43,16 +43,16 @@ class EXPORT Soar_Instance
 
         void                        CLI_Debug_Print(const char* text);
 
-        void                        configure_for_unit_tests()                  { m_launched_by_unit_test = true; }
-        bool                        was_run_from_unit_test()                    { return m_launched_by_unit_test; };
+        void                        configure_for_unit_tests();
+        bool                        was_run_from_unit_test();
 
-        void                        Set_Kernel(sml::Kernel* pKernel)            { m_Kernel = pKernel; };
-        void                        Set_OM(Output_Manager* pOutput_Manager)     { m_Output_Manager = pOutput_Manager; };
-        void                        Set_CLI(cli::CommandLineInterface* pCLI)    { m_CLI = pCLI; };
+        void                        Set_Kernel(sml::Kernel* pKernel);
+        void                        Set_OM(Output_Manager* pOutput_Manager);
+        void                        Set_CLI(cli::CommandLineInterface* pCLI);
 
-        sml::Kernel*                Get_Kernel()                                { return m_Kernel; };
-        Output_Manager*             Get_OM()                                    { return m_Output_Manager; };
-        cli::CommandLineInterface*  Get_CLI()                                   { return m_CLI; };
+        sml::Kernel*                Get_Kernel();
+        Output_Manager*             Get_OM();
+        cli::CommandLineInterface*  Get_CLI();
 
     private:
 

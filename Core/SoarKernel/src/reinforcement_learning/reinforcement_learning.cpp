@@ -23,6 +23,7 @@
 #include <cinttypes>
 #include <vector>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 
 RL_Manager::RL_Manager(agent* myAgent)
@@ -81,15 +82,12 @@ void RL_Manager::clean_up_for_agent_deletion()
 const std::vector<std::pair<std::string, param_accessor<double> *> >& rl_param_container::get_documentation_params()
 {
     static std::vector<std::pair<std::string, param_accessor<double> *> > documentation_params;
-    static bool initted = false;
-    if (!initted)
+    static std::once_flag s_rl_doc_params_once;
+    std::call_once(s_rl_doc_params_once, []()
     {
-        initted = true;
-        // Is it okay to use new here, because this is a static variable anyway,
-        // so it's not going to happen more than once and shouldn't ever be cleaned up?
         documentation_params.push_back(std::make_pair("rl-updates", new rl_updates_accessor()));
         documentation_params.push_back(std::make_pair("delta-bar-delta-h", new rl_dbd_h_accessor()));
-    }
+    });
     return documentation_params;
 }
 

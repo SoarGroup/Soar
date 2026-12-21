@@ -1899,7 +1899,7 @@ char const* Agent::ConvertIdentifier(char const* pClientIdentifier)
 {
     // need to keep the result around after the function returns
     // bad
-    static std::string kernelIdentifier;
+    static thread_local std::string kernelIdentifier;
 
     AnalyzeXML response;
 

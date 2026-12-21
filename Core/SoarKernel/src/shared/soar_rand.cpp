@@ -1,40 +1,57 @@
 #include "soar_rand.h"
 
-static MTRand gSoarRand;
+static thread_local MTRand* t_ActiveRNG = NULL;
+
+static inline MTRand& GetActiveRNG()
+{
+    if (t_ActiveRNG)
+    {
+        return *t_ActiveRNG;
+    }
+    static thread_local MTRand t_FallbackRNG;
+    return t_FallbackRNG;
+}
+
+MTRand* SoarSetThreadRNG(MTRand* pRng)
+{
+    MTRand* pPrev = t_ActiveRNG;
+    t_ActiveRNG = pRng;
+    return pPrev;
+}
 
 // real number in [0,1]
 double SoarRand()
 {
-    return gSoarRand.rand();
+    return GetActiveRNG().rand();
 }
 
 // real number in [0,n]
 double SoarRand(const double& max)
 {
-    return gSoarRand.rand(max);
+    return GetActiveRNG().rand(max);
 }
 
 // integer in [0,2^32-1]
 uint32_t SoarRandInt()
 {
-    return gSoarRand.randInt();
+    return GetActiveRNG().randInt();
 }
 
 // integer in [0,n] for n < 2^32
 uint32_t SoarRandInt(const uint32_t& max)
 {
-    return gSoarRand.randInt(max);
+    return GetActiveRNG().randInt(max);
 }
 
 
 // automatically seed with a value based on the time or /dev/urandom
 void SoarSeedRNG()
 {
-    gSoarRand.seed();
+    GetActiveRNG().seed();
 }
 
 // seed with a provided value
 void SoarSeedRNG(const uint32_t seed)
 {
-    gSoarRand.seed(seed);
+    GetActiveRNG().seed(seed);
 }

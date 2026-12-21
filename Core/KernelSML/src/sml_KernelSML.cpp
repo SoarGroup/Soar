@@ -26,6 +26,9 @@
 
 #include "thread_Lock.h"
 #include "thread_Thread.h"
+#include "memory_manager.h"
+#include "output_manager.h"
+#include "soar_rand.h"
 #include "symbol.h"
 #include "working_memory.h"
 
@@ -42,16 +45,30 @@ void* KernelSML::s_hModule = NULL ;
 
 static std::atomic<int> s_ActiveKernelCount(0) ;
 
-static soar_thread::Mutex* GetGlobalKernelMutex()
+KernelSML::KernelOwnedManagers::KernelOwnedManagers()
+    : pMemoryManager(new Memory_Manager()),
+      pOutputManager(new Output_Manager()),
+      pRNG(new MTRand())
 {
-    static soar_thread::Mutex* s_pGlobalKernelMutex = new soar_thread::Mutex() ;
-    return s_pGlobalKernelMutex ;
 }
 
-static thread_local int s_GlobalKernelLockDepth = 0 ;
+KernelSML::KernelOwnedManagers::~KernelOwnedManagers()
+{
+    Memory_Manager* prevMPM = Memory_Manager::Set_Thread_MPM(pMemoryManager) ;
+    Output_Manager* prevOM  = Output_Manager::Set_Thread_OM(pOutputManager) ;
+    delete pRNG ;
+    delete pOutputManager ;
+    delete pMemoryManager ;
+    Output_Manager::Set_Thread_OM(prevOM) ;
+    Memory_Manager::Set_Thread_MPM(prevMPM) ;
+}
 
 KernelExecutionLock::KernelExecutionLock(KernelSML* pKernel)
-    : m_pKernel(pKernel), m_pKernelMutex(pKernel ? pKernel->GetKernelMutex() : NULL)
+    : m_pKernel(pKernel),
+      m_pKernelMutex(pKernel ? pKernel->GetKernelMutex() : NULL),
+      m_pPrevMPM(NULL),
+      m_pPrevOM(NULL),
+      m_pPrevRNG(NULL)
 {
     if (m_pKernelMutex)
     {
@@ -60,18 +77,19 @@ KernelExecutionLock::KernelExecutionLock(KernelSML* pKernel)
         {
             m_pKernel->m_OwnerThread.store(std::this_thread::get_id(), std::memory_order_release) ;
         }
+        m_pPrevMPM = Memory_Manager::Set_Thread_MPM(m_pKernel->m_Managers.pMemoryManager) ;
+        m_pPrevOM  = Output_Manager::Set_Thread_OM(m_pKernel->m_Managers.pOutputManager) ;
+        m_pPrevRNG = SoarSetThreadRNG(m_pKernel->m_Managers.pRNG) ;
     }
-    GetGlobalKernelMutex()->Lock() ;
-    ++s_GlobalKernelLockDepth ;
 }
 
 KernelExecutionLock::~KernelExecutionLock()
 {
-    assert(s_GlobalKernelLockDepth > 0) ;
-    --s_GlobalKernelLockDepth ;
-    GetGlobalKernelMutex()->Unlock() ;
     if (m_pKernelMutex)
     {
+        SoarSetThreadRNG(m_pPrevRNG) ;
+        Output_Manager::Set_Thread_OM(m_pPrevOM) ;
+        Memory_Manager::Set_Thread_MPM(m_pPrevMPM) ;
         assert(m_pKernel && m_pKernel->m_OwnerLockDepth > 0) ;
         if (--m_pKernel->m_OwnerLockDepth == 0)
         {
@@ -81,41 +99,16 @@ KernelExecutionLock::~KernelExecutionLock()
     }
 }
 
-KernelCallbackUnlockScope::KernelCallbackUnlockScope(Connection* pConnection)
+KernelCallbackUnlockScope::KernelCallbackUnlockScope(Connection* /*pConnection*/)
     : m_SavedDepth(0)
 {
-    /* Keep both m_pKernelMutex and s_pGlobalKernelMutex continuously locked in all
-     * single-kernel processes and on all synchronous in-thread connections. Release
-     * ONLY the process-wide singleton mutex when multiple KernelSML instances are
-     * active in the same process AND this callback blocks across an async/remote IPC
-     * boundary, keeping this KernelSML's own m_pKernelMutex locked (K_i -> Global). */
-    if (pConnection
-        && (pConnection->IsAsynchronous() || pConnection->IsRemoteConnection())
-        && s_ActiveKernelCount.load(std::memory_order_acquire) > 1
-        && s_GlobalKernelLockDepth > 0)
-    {
-        m_SavedDepth = s_GlobalKernelLockDepth ;
-        s_GlobalKernelLockDepth = 0 ;
-        soar_thread::Mutex* pGlobalMutex = GetGlobalKernelMutex() ;
-        for (int i = 0; i < m_SavedDepth; ++i)
-        {
-            pGlobalMutex->Unlock() ;
-        }
-    }
+    /* Each KernelSML now owns isolated Memory_Manager, Output_Manager, and RNG
+     * state, so there is no process-wide kernel mutex to release across callbacks;
+     * m_pKernelMutex remains held for this KernelSML. */
 }
 
 KernelCallbackUnlockScope::~KernelCallbackUnlockScope()
 {
-    if (m_SavedDepth > 0)
-    {
-        soar_thread::Mutex* pGlobalMutex = GetGlobalKernelMutex() ;
-        for (int i = 0; i < m_SavedDepth; ++i)
-        {
-            pGlobalMutex->Lock() ;
-        }
-        assert(s_GlobalKernelLockDepth == 0) ;
-        s_GlobalKernelLockDepth = m_SavedDepth ;
-    }
 }
 
 static soarxml::ElementXML* AddErrorMsg(Connection* pConnection, soarxml::ElementXML* pResponse, char const* pErrorMsg, int errorCode = -1)
