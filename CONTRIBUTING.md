@@ -119,7 +119,7 @@ system)](http://soar-jenkins.eecs.umich.edu:8080)
 * Submit a pull request to the Soar repository in the SoarGroup
 organization.
     - Please describe what your pull request does in clear, concise,
-    and precise english.
+    and precise English.
 * If your pull request builds in Jenkins, then we will consider merging
   it in.  Don't worry if we take a little while to get around to it.  We
   look at all pull requests but some may take longer than others to look at.
